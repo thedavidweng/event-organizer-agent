@@ -483,10 +483,11 @@ class AppTests(unittest.TestCase):
                 return json.dumps(payload).encode()
 
             def url_for(self, name, **path_params):
-                return f"https://example.com/api/plan/{path_params['plan_id']}"
+                return f"https://example.com/plan/{path_params['plan_id']}"
 
         plan = {
             "id": "plan-1",
+            "edit_token": "organizer-token",
             "input": {"city": "Vancouver", "theme": "AI agents"},
         }
         accepted = SimpleNamespace(status_code=202)
@@ -500,13 +501,14 @@ class AppTests(unittest.TestCase):
         body = json.loads(response.body)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["plan_id"], "plan-1")
+        self.assertEqual(body["plan_url"], "https://example.com/plan/plan-1")
         send_call, complete_call = post.call_args_list
         self.assertEqual(send_call.args[0], "https://onkeiki.com/api/v1/developer/messaging/messages")
         self.assertEqual(
             send_call.kwargs["json"],
             {
                 "target": {"conversationId": "conversation-1"},
-                "text": "Plan ready for Vancouver: AI agents. Review it here: https://example.com/api/plan/plan-1",
+                "text": "Plan ready for Vancouver: AI agents. Review it here: https://example.com/plan/plan-1?t=organizer-token",
             },
         )
         self.assertEqual(send_call.kwargs["headers"]["Authorization"], "Bearer test-key")
@@ -516,6 +518,13 @@ class AppTests(unittest.TestCase):
             "https://onkeiki.com/api/v1/turns/turn-1/complete",
         )
         self.assertEqual(complete_call.kwargs["json"], {"status": "completed"})
+
+    def test_saved_plan_page_route_serves_the_frontend(self):
+        route = next(route for route in app.app.routes if getattr(route, "path", None) == "/plan/{plan_id}")
+        response = asyncio.run(app.plan_page(SimpleNamespace()))
+
+        self.assertIs(route.endpoint, app.plan_page)
+        self.assertEqual(Path(response.path), app.STATIC_DIR / "index.html")
 
 
 if __name__ == "__main__":

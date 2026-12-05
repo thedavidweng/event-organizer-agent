@@ -1079,6 +1079,10 @@ async def home(request):
     return FileResponse(STATIC_DIR / "index.html")
 
 
+async def plan_page(request):
+    return FileResponse(STATIC_DIR / "index.html")
+
+
 async def api_plan(request):
     try:
         payload = await request.json()
@@ -1308,8 +1312,9 @@ async def handle_keiki_turn(request, payload: dict[str, Any], turn_token: str):
 
     try:
         plan = await run_in_threadpool(create_plan, parse_message_brief(text))
-        plan_url = str(request.url_for("get_plan", plan_id=plan["id"]))
-        reply = f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {plan_url}"
+        plan_url = str(request.url_for("plan_page", plan_id=plan["id"]))
+        edit_url = f"{plan_url}?t={quote_plus(plan['edit_token'])}"
+        reply = f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {edit_url}"
         send_response = await run_in_threadpool(
             requests.post,
             "https://onkeiki.com/api/v1/developer/messaging/messages",
@@ -1362,7 +1367,7 @@ async def api_message(request):
     if not allow_plan_request(request):
         return rate_limit_response()
     plan = await run_in_threadpool(create_plan, parse_message_brief(text))
-    plan_url = str(request.url_for("get_plan", plan_id=plan["id"]))
+    plan_url = str(request.url_for("plan_page", plan_id=plan["id"]))
     return JSONResponse(
         {
             "reply": f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {plan_url}",
@@ -1374,6 +1379,7 @@ async def api_message(request):
 
 routes = [
     Route("/", home),
+    Route("/plan/{plan_id}", plan_page, methods=["GET"], name="plan_page"),
     Route("/api/plan", api_plan, methods=["POST"]),
     Route("/api/plan/{plan_id}", api_get_plan, methods=["GET"], name="get_plan"),
     Route("/api/decision", api_decision, methods=["POST"]),

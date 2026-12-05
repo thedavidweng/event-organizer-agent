@@ -30,6 +30,20 @@ function getEditToken(planId) {
   }
 }
 
+function cachedPlanKey(planId) {
+  return `event-organizer-saved-plan-${planId}`;
+}
+
+function cachePlan(plan) {
+  const storedPlan = { ...plan };
+  delete storedPlan.edit_token;
+  try {
+    localStorage.setItem(cachedPlanKey(plan.id), JSON.stringify(storedPlan));
+  } catch {
+    return;
+  }
+}
+
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;",
   "<": "&lt;",
@@ -214,17 +228,21 @@ function renderAudit(audit = []) {
     : emptyState("Human decisions will appear here. No actions have been taken.");
 }
 
-function renderPlan(plan) {
+function renderPlan(plan, options = {}) {
   currentPlan = plan;
   if (plan.edit_token) rememberEditToken(plan.id, plan.edit_token);
   else {
     currentEditPlanId = plan.id;
     currentEditToken = getEditToken(plan.id);
   }
+  cachePlan(plan);
   results.classList.remove("hidden");
   document.querySelector("#result-title").textContent = `${plan.input.city} event plan`;
   document.querySelector("#result-subtitle").textContent = `${plan.input.theme} · ${plan.input.attendees} expected attendees`;
-  document.querySelector("#plan-id").textContent = `PLAN ${plan.id}`;
+  const planLink = document.querySelector("#plan-id");
+  planLink.textContent = `Saved plan · ${plan.id}`;
+  planLink.href = `/plan/${encodeURIComponent(plan.id)}`;
+  document.querySelector("#restore-note").classList.toggle("hidden", !options.restored);
   document.querySelector("#concept-title").textContent = plan.input.theme;
   document.querySelector("#concept-text").textContent = plan.summary.concept;
   document.querySelector("#next-step").textContent = plan.summary.recommended_next_step;
@@ -238,6 +256,43 @@ function renderPlan(plan) {
   renderRunbook(plan.runbook);
   renderFailures(plan.failure_playbook);
   renderAudit(plan.audit);
+}
+
+async function loadPlanFromPath() {
+  const match = window.location.pathname.match(/^\/plan\/([^/]+)\/?$/);
+  if (!match) return;
+  const planId = decodeURIComponent(match[1]);
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("t");
+  if (token) {
+    rememberEditToken(planId, token);
+    params.delete("t");
+    const query = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+  }
+  try {
+    const response = await fetch(`/api/plan/${encodeURIComponent(planId)}`);
+    if (response.ok) {
+      renderPlan(await response.json());
+      return;
+    }
+    if (response.status === 404) {
+      const saved = localStorage.getItem(cachedPlanKey(planId));
+      if (saved) {
+        const plan = JSON.parse(saved);
+        if (plan.id === planId) {
+          renderPlan(plan, { restored: true });
+          return;
+        }
+      }
+      showNotice("This saved plan is no longer available on the server or this device.", true);
+      return;
+    }
+    const data = await response.json();
+    throw new Error(data.error || "Could not load this saved plan.");
+  } catch (error) {
+    showNotice(error.message || "Could not load this saved plan.", true);
+  }
 }
 
 form.addEventListener("submit", async (event) => {
@@ -297,3 +352,5 @@ document.querySelector("#approval-list").addEventListener("click", async (event)
     button.disabled = false;
   }
 });
+
+loadPlanFromPath();
