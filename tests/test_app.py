@@ -179,7 +179,7 @@ class AppTests(unittest.TestCase):
                 with patch("app.os.replace", wraps=original_replace) as replace:
                     app.store_plan(plan)
 
-            self.assertEqual(json.loads(plans_file.read_text()), {"plan-1": plan})
+            self.assertEqual(json.loads(plans_file.read_text()), {"plan-1": {**plan, "revision": 1}})
             replace.assert_called_once_with(plans_file.with_suffix(".tmp"), plans_file)
 
     def test_blob_put_encodes_unicode_plan_as_utf8(self):
@@ -194,7 +194,7 @@ class AppTests(unittest.TestCase):
 
             body = put.call_args.kwargs["data"]
             self.assertIsInstance(body, bytes)
-            self.assertEqual(body.decode("utf-8"), json.dumps(plan, ensure_ascii=False))
+            self.assertEqual(body.decode("utf-8"), json.dumps({**plan, "revision": 1}, ensure_ascii=False))
 
     def test_blob_loads_plan_after_local_file_is_cleared(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -226,6 +226,7 @@ class AppTests(unittest.TestCase):
                 "id": "plan-blob",
                 "edit_token_hash": app.hashlib.sha256(b"one-time-token").hexdigest(),
                 "audit": [],
+                "revision": 1,
             }
             with patch.object(app, "PLANS_FILE", plans_file):
                 with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
@@ -253,11 +254,13 @@ class AppTests(unittest.TestCase):
             pathname = f"plans/{plan_id}.json"
             local_plan = {
                 "id": plan_id,
+                "revision": 1,
                 "approvals": [{"id": "draft-1", "status": "pending"}],
                 "audit": [],
             }
             approved_plan = {
                 "id": plan_id,
+                "revision": 2,
                 "edit_token_hash": "stored-hash",
                 "approvals": [{"id": "draft-1", "status": "approved — ready to send"}],
                 "audit": [{"action": "approved"}],
@@ -288,6 +291,31 @@ class AppTests(unittest.TestCase):
             public_plan = json.loads(public_response.body)
             self.assertEqual(public_plan["approvals"][0]["status"], "approved — ready to send")
             self.assertNotIn("edit_token_hash", public_plan)
+
+    def test_newer_local_revision_wins_without_blob_refresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan_id = "plan-newer-local"
+            pathname = f"plans/{plan_id}.json"
+            local_plan = {"id": plan_id, "revision": 2, "approvals": [{"status": "approved"}]}
+            blob_plan = {"id": plan_id, "revision": 1, "approvals": [{"status": "pending"}]}
+            plans_file.write_text(json.dumps({plan_id: local_plan}))
+
+            def response(payload):
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+            def get_blob(url, params, headers, timeout):
+                if url == app.BLOB_API_URL:
+                    return response({"blobs": [{"pathname": pathname, "url": f"https://blob.example/{pathname}"}]})
+                return response(blob_plan)
+
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "get", side_effect=get_blob):
+                        loaded = app.load_plan(plan_id)
+
+            self.assertEqual(loaded, local_plan)
+            self.assertEqual(json.loads(plans_file.read_text())[plan_id], local_plan)
 
     def test_plan_get_and_decision_load_run_in_threadpool(self):
         main_thread = threading.current_thread()
@@ -399,7 +427,7 @@ class AppTests(unittest.TestCase):
                     with patch.object(app.requests, "put", side_effect=app.requests.ConnectionError("unavailable")):
                         app.store_plan(plan)
                     with patch.object(app.requests, "get", return_value=blob_miss):
-                        self.assertEqual(app.load_plan("plan-fallback"), plan)
+                        self.assertEqual(app.load_plan("plan-fallback"), {**plan, "revision": 1})
 
     def test_blob_read_exception_falls_back_to_local_copy(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1275,6 +1303,59 @@ class AppTests(unittest.TestCase):
         self.assertEqual(plan["input"]["attendees"], 120)
         self.assertTrue(any("No city was supplied" in warning for warning in plan["warnings"]))
         self.assertTrue(any("No theme was supplied" in warning for warning in plan["warnings"]))
+
+    def test_api_plan_accepts_companies_array(self):
+        payload = {
+            "city": "Vancouver",
+            "theme": "AI agents hackathon",
+            "companies": ["Cognition", "Devin"],
+            "attendees": 120,
+        }
+
+        class Request:
+            headers = {}
+            client = SimpleNamespace(host="198.51.100.12")
+
+            async def json(self):
+                return payload
+
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            stack.enter_context(patch("app.allow_plan_request", return_value=True))
+            response = asyncio.run(app.api_plan(Request()))
+
+        self.assertEqual(response.status_code, 200)
+        plan = json.loads(response.body)
+        self.assertEqual(plan["input"]["companies"], ["Cognition", "Devin"])
+        self.assertTrue(any(partner["name"] == "Cognition" for partner in plan["partners"]))
+        self.assertTrue(any(partner["name"] == "Devin" for partner in plan["partners"]))
+
+    def test_api_plan_defaults_nonnumeric_attendees_without_server_error(self):
+        payload = {
+            "city": "Vancouver",
+            "theme": "AI agents hackathon",
+            "companies": "Cognition, Devin",
+            "attendees": "a crowd",
+        }
+
+        class Request:
+            headers = {}
+            client = SimpleNamespace(host="198.51.100.13")
+
+            async def json(self):
+                return payload
+
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            stack.enter_context(patch("app.allow_plan_request", return_value=True))
+            response = asyncio.run(app.api_plan(Request()))
+
+        self.assertEqual(response.status_code, 200)
+        plan = json.loads(response.body)
+        self.assertEqual(plan["input"]["attendees"], 120)
+        self.assertTrue(any("was not a number; using 120" in warning for warning in plan["warnings"]))
 
     def test_natural_language_message_brief_extracts_city_theme_and_companies(self):
         cases = {

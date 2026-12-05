@@ -232,6 +232,13 @@ def _blob_load_plan(plan_id: str, token: str) -> dict[str, Any] | None:
     return plan if isinstance(plan, dict) else None
 
 
+def _plan_revision(plan: dict[str, Any]) -> int:
+    try:
+        return int(plan.get("revision") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def load_plan(plan_id: str) -> dict[str, Any] | None:
     with PLAN_LOCK:
         plans = _read_local_plans()
@@ -245,6 +252,8 @@ def load_plan(plan_id: str) -> dict[str, Any] | None:
             logger.warning("Vercel Blob read failed for plan %s: %s", plan_id, exc)
             return local_plan if isinstance(local_plan, dict) else None
         if isinstance(plan, dict):
+            if isinstance(local_plan, dict) and _plan_revision(local_plan) > _plan_revision(plan):
+                return local_plan
             plans[plan_id] = plan
             try:
                 _write_local_plans(plans)
@@ -256,6 +265,7 @@ def load_plan(plan_id: str) -> dict[str, Any] | None:
 
 def store_plan(plan: dict[str, Any]) -> None:
     stored_plan = dict(plan)
+    stored_plan["revision"] = _plan_revision(plan) + 1
     raw_token = stored_plan.get("edit_token")
     if raw_token and not stored_plan.get("edit_token_hash"):
         stored_plan["edit_token_hash"] = hashlib.sha256(str(raw_token).encode()).hexdigest()
@@ -1202,22 +1212,33 @@ def build_runbook(theme: str, city: str, attendees: int) -> list[dict[str, str]]
 def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
     started = time.time()
     warnings: list[str] = []
-    raw_city = compact(payload.get("city") or "", 80)
-    raw_theme = compact(payload.get("theme") or "", 140)
+    raw_city = compact(payload.get("city"), 80)
+    raw_theme = compact(payload.get("theme"), 140)
     city = raw_city or "Vancouver"
     theme = raw_theme or "AI agent builder showcase"
     if not raw_city:
         warnings.append("No city was supplied; using Vancouver as the default so the plan can still be reviewed.")
     if not raw_theme:
         warnings.append("No theme was supplied; using “AI agent builder showcase” as the default.")
-    companies_raw = payload.get("companies") or ""
+    companies_input = payload.get("companies")
+    if isinstance(companies_input, list):
+        companies_raw = ", ".join(
+            item.strip() for item in companies_input if isinstance(item, str) and item.strip()
+        )
+    elif isinstance(companies_input, str):
+        companies_raw = companies_input
+    else:
+        companies_raw = ""
     companies = [compact(x, 60) for x in re.split(r"[,;\n]+", companies_raw) if x.strip()][:5]
     raw_attendees = payload.get("attendees")
     try:
-        attendees = max(20, min(1000, int(raw_attendees or 120)))
-        if raw_attendees not in (None, "") and int(raw_attendees) != attendees:
+        if isinstance(raw_attendees, bool):
+            raise ValueError("Boolean is not an attendee count")
+        parsed_attendees = int(raw_attendees) if raw_attendees not in (None, "") else 120
+        attendees = max(20, min(1000, parsed_attendees))
+        if raw_attendees not in (None, "") and parsed_attendees != attendees:
             warnings.append(f"Expected attendees was adjusted to the supported range of 20–1000 (using {attendees}).")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         attendees = 120
         if raw_attendees not in (None, ""):
             warnings.append("Expected attendees was not a number; using 120.")
@@ -1537,6 +1558,8 @@ async def api_plan(request):
         payload = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Request body must be a JSON object"}, status_code=400)
     if not allow_plan_request(request):
         return rate_limit_response()
     try:
