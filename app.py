@@ -57,6 +57,11 @@ LUMA_CITY_ALIASES = {
     "los-angeles": "la",
     "la": "la",
 }
+CITY_MATCH_FAMILIES = (
+    {"san-francisco", "sanfrancisco", "sf", "sf-bay-area", "bay-area"},
+    {"new-york", "new-york-city", "nyc", "manhattan", "brooklyn"},
+    {"los-angeles", "la"},
+)
 
 CURATED_VENUES = {
     "vancouver": [
@@ -413,6 +418,10 @@ def fetch_luma_city(city: str) -> dict[str, Any]:
                 errors.append(f"{static_url} returned HTTP {response.status_code}")
         except Exception as exc:
             errors.append(f"static Luma fallback failed: {exc.__class__.__name__}")
+    place_name = (place.get("name") or place.get("title")) if isinstance(place, dict) else ""
+    if place_name:
+        for event in events:
+            event.setdefault("_luma_place_name", place_name)
     return {
         "events": events,
         "place": place,
@@ -451,6 +460,7 @@ def enrich_event_records(records: list[dict[str, Any]], limit: int = 7) -> tuple
         detail = payload.get("data", {})
         detail["_source"] = record.get("source", "city discovery")
         replacement = event_record(detail)
+        replacement["luma_place_name"] = record.get("luma_place_name", "")
         replacement["score"] = record.get("score", 0)
         replacement["why_relevant"] = record.get("why_relevant", "")
         replacement["detail_state"] = state
@@ -545,6 +555,7 @@ def event_record(raw: dict[str, Any]) -> dict[str, Any]:
         "venue": geo.get("description") or geo.get("address") or geo.get("short_address") or "Venue not public",
         "address": geo.get("full_address") or geo.get("short_address") or geo.get("address") or "",
         "city": geo.get("city") or "",
+        "luma_place_name": raw.get("_luma_place_name") or raw.get("luma_place_name") or "",
         "host_names": host_names,
         "host_profiles": host_profiles,
         "host_handles": list(dict.fromkeys(profile["handle"] for profile in host_profiles if profile["handle"])),
@@ -644,8 +655,22 @@ def event_matches_city(event: dict[str, Any], city: str) -> bool:
     city_key = normalize_slug(city)
     if not city_key:
         return False
-    location_key = normalize_slug(" ".join([event.get("city", ""), event.get("address", ""), event.get("venue", "")]))
-    return city_key in location_key
+    city_aliases = {city_key}
+    for family in CITY_MATCH_FAMILIES:
+        if city_key in family or any(alias in city_key for alias in family if "-" in alias):
+            city_aliases.update(family)
+            break
+    locations = [
+        normalize_slug(str(event.get(field) or ""))
+        for field in ("city", "address", "venue", "luma_place_name")
+    ]
+    for location in locations:
+        if not location:
+            continue
+        for alias in city_aliases:
+            if ("-" in alias and alias in location) or ("-" not in alias and alias in location.split("-")):
+                return True
+    return False
 
 
 def event_start_time(event: dict[str, Any]) -> datetime | None:

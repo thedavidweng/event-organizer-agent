@@ -176,6 +176,13 @@ class AppTests(unittest.TestCase):
             self.assertEqual(json.loads(plans_file.read_text()), plans)
             replace.assert_called_once_with(plans_file.with_suffix(".tmp"), plans_file)
 
+    def test_city_aliases_match_local_event_display_names(self):
+        self.assertTrue(app.event_matches_city({"city": "New York"}, "NYC"))
+        self.assertTrue(app.event_matches_city({"city": "Brooklyn"}, "Manhattan"))
+        self.assertTrue(app.event_matches_city({"city": "San Francisco"}, "SF"))
+        self.assertTrue(app.event_matches_city({"city": "Los Angeles"}, "LA"))
+        self.assertTrue(app.event_matches_city({"luma_place_name": "New York"}, "NYC"))
+
     def test_edited_draft_stays_approvable_and_approval_audits_edited_text(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             plan = {
