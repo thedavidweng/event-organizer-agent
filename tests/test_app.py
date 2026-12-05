@@ -606,7 +606,7 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("proven local event formats", plan["summary"]["concept"])
         self.assertNotIn("strong fit", partner_draft["body"])
         self.assertNotIn("Based on comparable Luma events", partner_draft["body"])
-        self.assertIn("exploring whether", partner_draft["body"])
+        self.assertIn("couldn't verify your public event footprint", partner_draft["body"])
         self.assertNotIn("the shortlisted venue", venue_draft["body"])
         self.assertIn("looking for a suitable space", venue_draft["body"])
         cognition = next(partner for partner in plan["partners"] if partner["name"] == "Cognition")
