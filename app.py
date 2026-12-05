@@ -1536,20 +1536,25 @@ def parse_message_brief(text: str) -> dict[str, Any]:
     with_matches = list(re.finditer(r"\s+with\s+", text, re.IGNORECASE))
     companies = ""
     core = text
-    if with_matches:
+    delimiter_match = next(
+        (
+            with_match
+            for with_match in with_matches
+            if any(location_match.start() < with_match.start() for location_match in location_markers)
+        ),
+        None,
+    )
+    if delimiter_match:
+        companies = re.sub(r"[.!?]+$", "", text[delimiter_match.end() :].strip())
+        core = text[: delimiter_match.start()].strip()
+    elif with_matches:
         with_match = with_matches[-1]
-        after_last_location = bool(location_markers and with_match.start() > location_markers[-1].start())
         trailing_text = text[with_match.end() :].strip()
-        looks_like_company = bool(trailing_text) and (
-            after_last_location
-            or "," in trailing_text
-            or ";" in trailing_text
-            or trailing_text[:1].isupper()
-        )
-        if looks_like_company:
+        trailing_has_location = re.search(r"\s+in\s+[^,.;]+\s*[.!?]?$", trailing_text, re.IGNORECASE)
+        if trailing_text and not trailing_has_location and ("," in trailing_text or ";" in trailing_text or trailing_text[:1].isupper()):
             companies = re.sub(r"[.!?]+$", "", trailing_text)
             core = text[: with_match.start()].strip()
-            location_markers = list(re.finditer(r"\s+in\s+", core, re.IGNORECASE))
+    location_markers = list(re.finditer(r"\s+in\s+", core, re.IGNORECASE))
 
     explicit = re.search(
         r"\bin\s+(?P<city>[^,.;]+?)\s+(?:for|about|on)\s+(?P<theme>.+?)\s*[.!?]?$",
