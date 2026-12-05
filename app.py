@@ -276,8 +276,15 @@ def http_get(url: str, **kwargs: Any) -> requests.Response:
 
 
 def allow_plan_request(request) -> bool:
-    forwarded_for = request.headers.get("X-Forwarded-For", "")
-    client_ip = forwarded_for.split(",", 1)[0].strip() if forwarded_for.strip() else ""
+    client_ip = ""
+    if os.environ.get("VERCEL"):
+        client_ip = (
+            request.headers.get("x-vercel-forwarded-for", "")
+            or request.headers.get("x-real-ip", "")
+        ).split(",", 1)[0].strip()
+    elif os.environ.get("TRUST_PROXY") == "1":
+        forwarded_for = request.headers.get("X-Forwarded-For", "")
+        client_ip = forwarded_for.split(",", 1)[0].strip() if forwarded_for.strip() else ""
     if not client_ip:
         client_ip = request.client.host if request.client else "unknown"
     now = time.monotonic()

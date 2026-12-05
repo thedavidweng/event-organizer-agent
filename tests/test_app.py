@@ -133,16 +133,36 @@ class AppTests(unittest.TestCase):
             async def body(self):
                 return b'{"text":"Vancouver / AI agents / Cognition"}'
 
-        with patch.object(app, "_PLAN_REQUESTS_BY_IP", {}):
-            with patch("app.create_plan", return_value=plan) as create_plan:
-                for _ in range(app.PLAN_RATE_LIMIT):
-                    response = asyncio.run(app.api_plan(PlanRequest()))
-                    self.assertEqual(response.status_code, 200)
-                limited = asyncio.run(app.api_message(MessageRequest()))
+        with patch.dict(app.os.environ, {"TRUST_PROXY": "1", "VERCEL": ""}):
+            with patch.object(app, "_PLAN_REQUESTS_BY_IP", {}):
+                with patch("app.create_plan", return_value=plan) as create_plan:
+                    for _ in range(app.PLAN_RATE_LIMIT):
+                        response = asyncio.run(app.api_plan(PlanRequest()))
+                        self.assertEqual(response.status_code, 200)
+                    limited = asyncio.run(app.api_message(MessageRequest()))
 
         self.assertEqual(limited.status_code, 429)
         self.assertIn("wait a few minutes", json.loads(limited.body)["error"])
         self.assertEqual(create_plan.call_count, app.PLAN_RATE_LIMIT)
+
+    def test_rate_limit_uses_platform_ip_and_ignores_untrusted_forwarded_for(self):
+        request = SimpleNamespace(
+            headers={
+                "X-Forwarded-For": "203.0.113.99",
+                "x-vercel-forwarded-for": "198.51.100.8",
+            },
+            client=SimpleNamespace(host="192.0.2.8"),
+        )
+        with patch.dict(app.os.environ, {"VERCEL": "1", "TRUST_PROXY": ""}):
+            with patch.object(app, "_PLAN_REQUESTS_BY_IP", {}) as requests_by_ip:
+                self.assertTrue(app.allow_plan_request(request))
+                self.assertIn("198.51.100.8", requests_by_ip)
+
+        request.headers.pop("x-vercel-forwarded-for")
+        with patch.dict(app.os.environ, {"VERCEL": "", "TRUST_PROXY": "0"}):
+            with patch.object(app, "_PLAN_REQUESTS_BY_IP", {}) as requests_by_ip:
+                self.assertTrue(app.allow_plan_request(request))
+                self.assertIn("192.0.2.8", requests_by_ip)
 
     def test_edited_draft_stays_approvable_and_approval_audits_edited_text(self):
         with tempfile.TemporaryDirectory() as temp_dir:
