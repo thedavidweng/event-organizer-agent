@@ -1544,6 +1544,23 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         if candidate_core and len(candidate_core) <= 80 and not re.search(r"[,;]", candidate_core):
             return finish(candidate_core, core[: location_match.start()], companies)
 
+    city_prefix_candidates = {
+        *CITY_SUGGESTIONS,
+        "seattle",
+        *(alias.replace("-", " ") for alias in LUMA_CITY_ALIASES),
+        *(alias.replace("-", " ") for family in CITY_MATCH_FAMILIES for alias in family),
+    }
+    comma_parts = [part.strip() for part in text.split(",")]
+    prefix_text = comma_parts[0] if len(comma_parts) > 1 else core
+    prefix_companies = ", ".join(comma_parts[1:]) if len(comma_parts) > 1 else companies
+    for city_name in sorted(city_prefix_candidates, key=len, reverse=True):
+        match = re.match(rf"^{re.escape(city_name)}(?=\s|$)", prefix_text, re.IGNORECASE)
+        if not match:
+            continue
+        theme_text = prefix_text[match.end() :].strip(" ,;:-")
+        if theme_text:
+            return finish(city_name.title(), theme_text, prefix_companies)
+
     if companies:
         return finish("Vancouver", core, companies)
     return {"city": "Vancouver", "theme": text or "AI agents hackathon", "companies": ""}
