@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import ExitStack
@@ -904,10 +905,29 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("No theme was supplied" in warning for warning in plan["warnings"]))
 
     def test_natural_language_message_brief_extracts_city_theme_and_companies(self):
-        parsed = app.parse_message_brief("I want to host an AI hackathon in Vancouver with Cognition")
-        self.assertEqual(parsed, {"city": "Vancouver", "theme": "AI hackathon", "companies": "Cognition"})
-        parsed = app.parse_message_brief("event in Vancouver for AI agents with Cognition")
-        self.assertEqual(parsed, {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition"})
+        cases = {
+            "event in Vancouver for AI agents with Cognition": {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition"},
+            "I want to host an AI hackathon in Vancouver with Cognition": {"city": "Vancouver", "theme": "AI hackathon", "companies": "Cognition"},
+            "a workshop with live demos in Seattle": {"city": "Seattle", "theme": "workshop with live demos", "companies": ""},
+            "Plan an AI hackathon in Seattle.": {"city": "Seattle", "theme": "AI hackathon", "companies": ""},
+            "Plan a workshop in Python in Toronto": {"city": "Toronto", "theme": "workshop in Python", "companies": ""},
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(app.parse_message_brief(text), expected)
+
+    def test_save_plan_serializes_concurrent_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "PLANS_FILE", Path(directory) / "plans.json"):
+                threads = [
+                    threading.Thread(target=app.save_plan, args=({"id": f"plan-{index}"},))
+                    for index in range(12)
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+                self.assertEqual(len(app.read_plans()), 12)
 
 
 if __name__ == "__main__":
