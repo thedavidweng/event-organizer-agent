@@ -168,6 +168,7 @@ function renderResources(resources = []) {
 
 function approvalLabel(approval) {
   if (approval.status === "approved — ready to send" || approval.status === "approved") return "Approved · ready to send";
+  if (approval.status === "edited") return "Edited · still needs approval";
   return approval.status || "pending";
 }
 
@@ -176,7 +177,7 @@ function renderApprovals(approvals = []) {
   document.querySelector("#approval-access-note").classList.toggle("hidden", Boolean(editToken));
   document.querySelector("#approval-list").innerHTML = approvals.length
     ? approvals.map((approval) => {
-      const terminal = approval.status !== "pending";
+      const terminal = ["approved — ready to send", "approved", "rejected"].includes(approval.status);
       return `<article class="approval-card ${terminal ? "is-decided" : ""}" data-approval-id="${escapeHtml(approval.id)}">
         <div class="approval-card-heading"><span class="approval-kind">${escapeHtml(approval.kind || "Draft")}</span><span class="approval-status ${statusClass(approval.status)}">${escapeHtml(approvalLabel(approval))}</span></div>
         <h4>${escapeHtml(approval.title)}</h4><p class="approval-why">${escapeHtml(approval.why || "")}</p>

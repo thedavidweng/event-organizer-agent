@@ -1104,6 +1104,10 @@ async def api_decision(request):
             break
     if not found:
         return JSONResponse({"error": "Approval item not found"}, status_code=404)
+    body = payload.get("body")
+    body_changed = isinstance(body, str) and body != found.get("body", "")
+    if decision in {"approved", "edited"} and isinstance(body, str):
+        found["body"] = compact(body, 1800)
     if decision == "approved":
         found["status"] = "approved — ready to send"
         found["decision"] = "approved"
@@ -1111,23 +1115,24 @@ async def api_decision(request):
         found["status"] = decision
         found["decision"] = decision
     found["decided_at"] = utc_now()
-    if decision == "edited" and payload.get("body"):
-        found["body"] = compact(payload.get("body"), 1800)
-    plan.setdefault("audit", []).append(
-        {
-            "at": found["decided_at"],
-            "action": decision,
-            "item_id": item_id,
-            "title": found.get("title", ""),
-            "note": (
-                "Approved for a human to send; no message was sent."
-                if decision == "approved"
-                else "Draft edited; no message was sent."
-                if decision == "edited"
-                else "Draft rejected; no message was sent."
-            ),
-        }
-    )
+    audit_entry = {
+        "at": found["decided_at"],
+        "action": decision,
+        "item_id": item_id,
+        "title": found.get("title", ""),
+        "note": (
+            "Approved edited draft for a human to send; no message was sent."
+            if decision == "approved" and body_changed
+            else "Approved for a human to send; no message was sent."
+            if decision == "approved"
+            else "Draft edit saved; no message was sent."
+            if decision == "edited"
+            else "Draft rejected; no message was sent."
+        ),
+    }
+    if decision in {"approved", "edited"}:
+        audit_entry["body"] = found.get("body", "")
+    plan.setdefault("audit", []).append(audit_entry)
     write_plans(plans)
     return JSONResponse({"ok": True, "approval": found, "plan_id": plan_id})
 

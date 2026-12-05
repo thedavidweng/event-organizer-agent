@@ -143,6 +143,62 @@ class AppTests(unittest.TestCase):
         self.assertIn("wait a few minutes", json.loads(limited.body)["error"])
         self.assertEqual(create_plan.call_count, app.PLAN_RATE_LIMIT)
 
+    def test_edited_draft_stays_approvable_and_approval_audits_edited_text(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            plan = {
+                "id": "plan-edit",
+                "edit_token": "token-123",
+                "approvals": [{"id": "draft-1", "status": "pending", "body": "Original draft"}],
+                "audit": [],
+            }
+            with patch.object(app, "PLANS_FILE", Path(temp_dir) / "plans.json"):
+                app.write_plans({plan["id"]: plan})
+
+                class Request:
+                    headers = {}
+
+                    def __init__(self, payload):
+                        self.payload = payload
+
+                    async def json(self):
+                        return self.payload
+
+                edit = asyncio.run(
+                    app.api_decision(
+                        Request(
+                            {
+                                "plan_id": plan["id"],
+                                "item_id": "draft-1",
+                                "decision": "edited",
+                                "body": "Updated draft for the organizer",
+                                "edit_token": "token-123",
+                            }
+                        )
+                    )
+                )
+                approved = asyncio.run(
+                    app.api_decision(
+                        Request(
+                            {
+                                "plan_id": plan["id"],
+                                "item_id": "draft-1",
+                                "decision": "approved",
+                                "body": "Final approved draft text",
+                                "edit_token": "token-123",
+                            }
+                        )
+                    )
+                )
+                saved = app.read_plans()[plan["id"]]
+
+        self.assertEqual(edit.status_code, 200)
+        self.assertEqual(json.loads(edit.body)["approval"]["status"], "edited")
+        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(saved["approvals"][0]["status"], "approved — ready to send")
+        self.assertEqual(saved["approvals"][0]["body"], "Final approved draft text")
+        self.assertEqual(saved["audit"][-1]["body"], "Final approved draft text")
+        self.assertIn("edited draft", saved["audit"][-1]["note"])
+
     def test_api_json_replays_cached_success_after_request_failure(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(app, "CACHE_DIR", Path(temp_dir)):
