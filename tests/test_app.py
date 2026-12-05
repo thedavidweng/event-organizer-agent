@@ -184,6 +184,14 @@ class AppTests(unittest.TestCase):
         self.assertTrue(app.event_matches_city({"city": "Los Angeles"}, "LA"))
         self.assertTrue(app.event_matches_city({"luma_place_name": "New York"}, "NYC"))
 
+    def test_short_city_aliases_do_not_match_free_text_addresses(self):
+        self.assertFalse(
+            app.event_matches_city(
+                {"city": "Paris", "address": "Rue de la Paix, Paris"},
+                "LA",
+            )
+        )
+
     def test_partner_graph_filters_other_cities_before_top_ten(self):
         events = [
             {

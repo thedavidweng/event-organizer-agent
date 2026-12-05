@@ -660,14 +660,23 @@ def event_matches_city(event: dict[str, Any], city: str) -> bool:
         if city_key in family or any(alias in city_key for alias in family if "-" in alias):
             city_aliases.update(family)
             break
-    locations = [
+    short_aliases = {"la", "sf", "nyc"}
+    city_locations = [
         normalize_slug(str(event.get(field) or ""))
-        for field in ("city", "address", "venue", "luma_place_name")
+        for field in ("city", "region", "luma_place_name")
     ]
-    for location in locations:
+    all_locations = city_locations + [
+        normalize_slug(str(event.get(field) or ""))
+        for field in ("address", "venue")
+    ]
+    for location in all_locations:
         if not location:
             continue
         for alias in city_aliases:
+            if alias in short_aliases:
+                if location in city_locations and alias in location.split("-"):
+                    return True
+                continue
             if ("-" in alias and alias in location) or ("-" not in alias and alias in location.split("-")):
                 return True
     return False
