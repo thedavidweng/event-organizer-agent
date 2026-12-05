@@ -16,7 +16,7 @@
           <span class="brand-mark" aria-hidden="true">eo</span>
           <span>Event Organizer Agent</span>
         </a>
-        <div class="topbar-note"><span class="status-dot"></span> Research-to-runbook workspace</div>
+        <div class="topbar-note"><span class="status-dot"></span> Event planning workspace</div>
       </header>
 
       <main>
@@ -37,6 +37,7 @@
               <span class="sparkle" aria-hidden="true">✳</span>
             </div>
             <form id="brief-form">
+              <p class="brief-example-label">Example brief — edit anything</p>
               <label for="city">City <span>Where should it happen?</span></label>
               <input id="city" name="city" value="Vancouver" autocomplete="address-level2" required>
 
@@ -52,7 +53,8 @@
               <button class="primary-button" id="run-button" type="submit">
                 <span>Build my event plan</span><span aria-hidden="true">↗</span>
               </button>
-              <p class="form-footnote">No outreach is sent. You stay in control of every commitment.</p>
+              <button class="sample-plan-link" id="sample-plan-button" type="button">Load sample plan</button>
+              <p class="form-footnote">No partner outreach is sent automatically. Approved drafts are marked ready for a person to send.</p>
             </form>
           </aside>
         </section>
@@ -60,23 +62,40 @@
         <section id="results" class="results hidden" aria-live="polite">
           <div class="result-heading">
             <div>
-              <p class="eyebrow">YOUR AGENT'S WORKSPACE</p>
+              <p class="eyebrow">EVENT PLAN</p>
               <h2 id="result-title">Your event plan</h2>
               <p id="result-subtitle" class="muted"></p>
             </div>
-            <a class="plan-pill" id="plan-id" href="/">Saved plan</a>
+            <div class="result-heading-tools">
+              <a class="plan-pill" id="plan-id" href="/">Saved plan</a>
+              <div class="result-brief-actions">
+                <button type="button" data-scroll-to-form>Edit brief</button>
+                <button type="button" data-scroll-to-form>New plan</button>
+              </div>
+            </div>
           </div>
           <p id="restore-note" class="restore-note hidden">Restored from this device.</p>
+          <p id="sample-note" class="sample-note hidden">Sample from a saved run.</p>
 
-          <section class="panel trace-panel">
-            <div class="section-heading">
-              <div><p class="eyebrow">MULTI-STEP RESEARCH</p><h3>Agent trace</h3></div>
-              <span id="trace-count" class="count-pill"></span>
-            </div>
-            <div id="trace-list" class="trace-list"></div>
+          <nav class="plan-jump-nav" aria-label="Plan sections">
+            <a href="#concept-section">Concept</a>
+            <a href="#events-section">Events</a>
+            <a href="#venues-section">Venues</a>
+            <a href="#partners-section">Partners</a>
+            <a href="#resources-section">Resources</a>
+            <a href="#approvals-section">Approvals</a>
+            <a href="#runbook-section">Runbook</a>
+            <a href="#failures-section">Failures</a>
+            <a href="#audit-section">Audit</a>
+          </nav>
+
+          <section id="concept-section" class="panel concept-panel plan-section">
+            <div class="concept-icon" aria-hidden="true">✳</div>
+            <div><p class="eyebrow">THE EVENT CONCEPT</p><h3 id="concept-title"></h3><p id="concept-text"></p></div>
+            <div class="concept-next"><span>RECOMMENDED NEXT STEP</span><p id="next-step"></p></div>
           </section>
 
-          <section class="health-section">
+          <section id="health-section" class="health-section plan-section">
             <div class="section-heading compact-heading">
               <div><p class="eyebrow">TRANSPARENT SOURCES</p><h3>Source health</h3></div>
               <span class="muted small">A fallback is a signal, not a silent substitution.</span>
@@ -84,22 +103,30 @@
             <div id="health-list" class="health-list"></div>
           </section>
 
-          <section class="panel concept-panel">
-            <div class="concept-icon" aria-hidden="true">✳</div>
-            <div><p class="eyebrow">THE EVENT CONCEPT</p><h3 id="concept-title"></h3><p id="concept-text"></p></div>
-            <div class="concept-next"><span>RECOMMENDED NEXT STEP</span><p id="next-step"></p></div>
-          </section>
+          <details id="trace-details" class="panel trace-panel plan-section" open>
+            <summary class="section-heading trace-summary">
+              <div><p class="eyebrow">Research steps</p><h3>How the agent got here (<span id="trace-count">0 steps</span>)</h3></div>
+            </summary>
+            <div id="trace-list" class="trace-list"></div>
+          </details>
 
           <div class="content-grid">
-            <section class="panel section-panel events-panel">
+            <section id="events-section" class="panel section-panel events-panel plan-section">
               <div class="section-heading">
-                <div><p class="eyebrow">LOCAL MEMORY</p><h3>Comparable events</h3></div>
+                <div><p class="eyebrow">PAST &amp; UPCOMING</p><h3>Comparable events</h3></div>
                 <span id="event-count" class="count-pill"></span>
               </div>
               <div id="event-list" class="stack-list"></div>
+              <div id="partner-format-history" class="partner-format-history hidden">
+                <div class="section-heading compact-heading">
+                  <div><p class="eyebrow">PARTNER CALENDARS</p><h4>Partner format history (other cities)</h4></div>
+                  <span id="partner-format-history-count" class="count-pill"></span>
+                </div>
+                <div id="partner-format-history-list" class="stack-list"></div>
+              </div>
             </section>
 
-            <section class="panel section-panel venue-panel">
+            <section id="venues-section" class="panel section-panel venue-panel plan-section">
               <div class="section-heading">
                 <div><p class="eyebrow">SHORTLIST, NOT A BOOKING</p><h3>Venue shortlist</h3></div>
                 <span id="venue-count" class="count-pill"></span>
@@ -108,7 +135,7 @@
             </section>
           </div>
 
-          <section class="panel section-panel">
+          <section id="partners-section" class="panel section-panel plan-section">
             <div class="section-heading">
               <div><p class="eyebrow">PEOPLE + DISTRIBUTION</p><h3>Partner graph</h3></div>
               <span id="partner-count" class="count-pill"></span>
@@ -116,41 +143,45 @@
             <div id="partner-list" class="partner-grid"></div>
           </section>
 
-          <section class="panel section-panel">
+          <section id="resources-section" class="panel section-panel plan-section">
             <div class="section-heading">
-              <div><p class="eyebrow">OPEN WEB + X</p><h3>Research resources</h3></div>
+              <div><p class="eyebrow">WEB + X LINKS</p><h3>Research resources</h3></div>
               <span id="resource-count" class="count-pill"></span>
             </div>
             <div id="resource-list" class="resource-grid"></div>
           </section>
 
-          <section class="panel section-panel approval-panel">
+          <section id="approvals-section" class="panel section-panel approval-panel plan-section">
             <div class="section-heading">
               <div><p class="eyebrow">HUMAN IN THE LOOP</p><h3>Approval queue</h3></div>
-              <span class="approval-note"><span aria-hidden="true">⌁</span> Drafts only · nothing sends automatically</span>
+              <span class="approval-note"><span aria-hidden="true">⌁</span> Approval never sends outreach drafts.</span>
             </div>
             <p id="approval-access-note" class="approval-access-note hidden">View-only link — open from the organizer's device to approve.</p>
             <div id="approval-list" class="approval-grid"></div>
           </section>
 
           <div class="content-grid">
-            <section class="panel section-panel">
+            <section id="runbook-section" class="panel section-panel plan-section">
               <div class="section-heading"><div><p class="eyebrow">FROM IDEA TO DOORS OPEN</p><h3>Runbook</h3></div></div>
               <div id="runbook-list" class="runbook-list"></div>
             </section>
-            <section class="panel section-panel">
-              <div class="section-heading"><div><p class="eyebrow">DEGRADE SAFELY</p><h3>Failure playbook</h3></div></div>
+            <section id="failures-section" class="panel section-panel plan-section">
+              <div class="section-heading"><div><p class="eyebrow">BACKUP PLANS</p><h3>Failure playbook</h3></div></div>
               <div id="failure-list" class="failure-list"></div>
             </section>
           </div>
 
-          <section class="panel section-panel audit-panel">
+          <section id="audit-section" class="panel section-panel audit-panel plan-section">
             <div class="section-heading">
               <div><p class="eyebrow">ACCOUNTABILITY</p><h3>Audit log</h3></div>
               <span id="audit-count" class="count-pill"></span>
             </div>
             <div id="audit-list" class="audit-list"></div>
           </section>
+          <div class="plan-footer-actions">
+            <button type="button" data-scroll-to-form>Edit brief</button>
+            <button type="button" data-scroll-to-form>New plan</button>
+          </div>
         </section>
 
         <div id="notice" class="notice hidden" role="status"></div>

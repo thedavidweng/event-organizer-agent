@@ -77,6 +77,10 @@ function showNotice(message, isError = false) {
   window.setTimeout(() => notice.classList.add("hidden"), 6000);
 }
 
+function countLabel(count, singular, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 function formatDate(value) {
   if (!value) return "Date not listed";
   const date = new Date(value);
@@ -84,12 +88,25 @@ function formatDate(value) {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(date);
 }
 
+function formatDateTime(value) {
+  if (!value) return "Time not listed";
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
 function statusClass(status) {
   return String(status || "failed").toLowerCase().replace(/[^a-z]+/g, "-").replace(/(^-|-$)/g, "");
 }
 
 function renderTrace(trace = []) {
-  document.querySelector("#trace-count").textContent = `${trace.length} steps`;
+  document.querySelector("#trace-count").textContent = countLabel(trace.length, "step");
   document.querySelector("#trace-list").innerHTML = trace.length
     ? trace.map((item, index) => `
       <article class="trace-step">
@@ -114,10 +131,8 @@ function renderHealth(health = {}) {
   }).join("");
 }
 
-function renderEvents(events = []) {
-  document.querySelector("#event-count").textContent = `${events.length} found`;
-  document.querySelector("#event-list").innerHTML = events.length
-    ? events.map((event) => {
+function eventCards(events) {
+  return events.map((event) => {
       const isPast = event.start_at && new Date(event.start_at) < new Date();
       const hosts = (event.host_profiles || []).map((host) => host.handle
         ? externalLink(`https://x.com/${host.handle}`, `@${escapeHtml(host.handle)}`, "inline-link")
@@ -127,16 +142,27 @@ function renderEvents(events = []) {
         <div class="event-topline"><span class="event-kind ${isPast ? "past" : "upcoming"}">${isPast ? "PAST" : "UPCOMING"}</span><span>${escapeHtml(formatDate(event.start_at))}</span></div>
         <h4>${externalLink(event.url, escapeHtml(event.name), "card-link") || escapeHtml(event.name)}</h4>
         <p class="event-location">${escapeHtml(event.venue || "Venue not public")}${event.city ? ` · ${escapeHtml(event.city)}` : ""}</p>
-        <div class="event-meta"><span>◉ ${escapeHtml(event.guest_count || 0)} guests</span><span>${escapeHtml(event.calendar_name || event.source || "Luma event")}</span></div>
+        <div class="event-meta"><span>◉ ${escapeHtml(countLabel(Number(event.guest_count || 0), "guest"))}</span><span>${escapeHtml(event.calendar_name || event.source || "Luma event")}</span></div>
         ${hosts.length ? `<p class="host-line"><span>HOSTS</span>${hosts.join(", ")}</p>` : ""}
         ${cats ? `<div class="tag-row">${cats}</div>` : ""}
       </article>`;
-    }).join("")
-    : emptyState("No comparable events were found. Web and curated signals remain available.");
+  }).join("");
+}
+
+function renderEvents(events = [], formatHistory = []) {
+  document.querySelector("#event-count").textContent = countLabel(events.length, "event");
+  document.querySelector("#event-list").innerHTML = events.length
+    ? eventCards(events)
+    : emptyState("No local comparable events were found. Other-city partner formats are shown separately.");
+  document.querySelector("#partner-format-history").classList.toggle("hidden", !formatHistory.length);
+  document.querySelector("#partner-format-history-count").textContent = countLabel(formatHistory.length, "event");
+  document.querySelector("#partner-format-history-list").innerHTML = formatHistory.length
+    ? eventCards(formatHistory)
+    : emptyState("No out-of-city partner format history was found.");
 }
 
 function renderVenues(venues = []) {
-  document.querySelector("#venue-count").textContent = `${venues.length} ranked`;
+  document.querySelector("#venue-count").textContent = countLabel(venues.length, "venue");
   document.querySelector("#venue-list").innerHTML = venues.length
     ? venues.map((venue, index) => {
       const address = venue.address || "Address not listed";
@@ -153,7 +179,7 @@ function renderVenues(venues = []) {
 }
 
 function renderPartners(partners = []) {
-  document.querySelector("#partner-count").textContent = `${partners.length} mapped`;
+  document.querySelector("#partner-count").textContent = countLabel(partners.length, "partner");
   document.querySelector("#partner-list").innerHTML = partners.length
     ? partners.map((partner) => `<article class="partner-card">
       <div class="partner-card-top"><span class="partner-avatar">${escapeHtml((partner.name || "?").slice(0, 1).toUpperCase())}</span><span class="confidence ${statusClass(partner.confidence)}">${escapeHtml(partner.confidence || "exploratory")}</span></div>
@@ -166,16 +192,20 @@ function renderPartners(partners = []) {
 }
 
 function renderResources(resources = []) {
-  document.querySelector("#resource-count").textContent = `${resources.length} links`;
+  document.querySelector("#resource-count").textContent = countLabel(resources.length, "resource");
   document.querySelector("#resource-list").innerHTML = resources.length
     ? resources.map((resource) => {
       const kind = resource.kind === "x-host" ? "X HOST" : resource.kind === "x" ? "X · EXPLORATORY" : (resource.kind || "WEB").toUpperCase();
-      const title = escapeHtml(resource.title || resource.url || "Resource");
-      return `<article class="resource-card">
+      const fullTitle = resource.title || resource.url || "Resource";
+      const title = escapeHtml(fullTitle);
+      const href = safeUrl(resource.url);
+      const open = href ? `<a class="resource-card" href="${escapeHtml(href)}" target="_blank" rel="noopener">` : '<article class="resource-card">';
+      const close = href ? "</a>" : "</article>";
+      return `${open}
         <span class="resource-kind ${resource.kind === "x" || resource.kind === "x-host" ? "x-kind" : ""}">${escapeHtml(kind)}</span>
-        <h4>${externalLink(resource.url, title, "card-link") || title}</h4>
+        <h4 title="${title}">${title}</h4>
         <p>${escapeHtml(resource.snippet || "Open resource")}</p>
-      </article>`;
+      ${close}`;
     }).join("")
     : emptyState("No web or X resources were returned for this brief.");
 }
@@ -203,10 +233,16 @@ function renderApprovals(approvals = []) {
             <button class="button-edit" data-decision="edited" type="button">Save edit</button>
             <button class="button-reject" data-decision="rejected" type="button">Reject</button>`}
         </div>
-        ${approval.decision === "approved" ? '<p class="no-send-note">Ready for a person to send. This app never sends messages.</p>' : ""}
+        ${approval.decision === "approved" ? '<p class="no-send-note">Ready for a person to send. Partner outreach is not sent by the app.</p>' : ""}
       </article>`;
     }).join("")
     : emptyState("No drafts need approval.");
+  requestAnimationFrame(() => {
+    document.querySelectorAll(".approval-draft").forEach((textarea) => {
+      textarea.style.height = "auto";
+      textarea.style.height = `${textarea.scrollHeight}px`;
+    });
+  });
 }
 
 function renderRunbook(items = []) {
@@ -222,9 +258,9 @@ function renderFailures(items = []) {
 }
 
 function renderAudit(audit = []) {
-  document.querySelector("#audit-count").textContent = `${audit.length} entries`;
+  document.querySelector("#audit-count").textContent = countLabel(audit.length, "entry", "entries");
   document.querySelector("#audit-list").innerHTML = audit.length
-    ? [...audit].reverse().map((entry) => `<article class="audit-item"><span class="audit-dot ${statusClass(entry.action)}"></span><div><strong>${escapeHtml(entry.action)} · ${escapeHtml(entry.title || entry.item_id)}</strong><p>${escapeHtml(entry.note || "Decision recorded; no message was sent.")}</p></div><time>${escapeHtml(formatDate(entry.at))}</time></article>`).join("")
+    ? [...audit].reverse().map((entry) => `<article class="audit-item"><span class="audit-dot ${statusClass(entry.action)}"></span><div><strong>${escapeHtml(entry.action)} · ${escapeHtml(entry.title || entry.item_id)}</strong><p>${escapeHtml(entry.note || "Decision recorded; no outreach was sent.")}</p></div><time>${escapeHtml(formatDateTime(entry.at))}</time></article>`).join("")
     : emptyState("Human decisions will appear here. No actions have been taken.");
 }
 
@@ -243,12 +279,13 @@ function renderPlan(plan, options = {}) {
   planLink.textContent = `Saved plan · ${plan.id}`;
   planLink.href = `/plan/${encodeURIComponent(plan.id)}`;
   document.querySelector("#restore-note").classList.toggle("hidden", !options.restored);
+  document.querySelector("#sample-note").classList.toggle("hidden", !options.sample && !plan.sample_from_saved_run);
   document.querySelector("#concept-title").textContent = plan.input.theme;
   document.querySelector("#concept-text").textContent = plan.summary.concept;
   document.querySelector("#next-step").textContent = plan.summary.recommended_next_step;
   renderTrace(plan.agent_trace);
   renderHealth(plan.source_health);
-  renderEvents(plan.events);
+  renderEvents(plan.events, plan.partner_format_history || []);
   renderVenues(plan.venues);
   renderPartners(plan.partners);
   renderResources(plan.resources);
@@ -302,6 +339,7 @@ form.addEventListener("submit", async (event) => {
   runButton.querySelector("span:first-child").textContent = "Researching your event…";
   notice.classList.add("hidden");
   const payload = Object.fromEntries(new FormData(form).entries());
+  for (const field of ["city", "theme", "companies"]) payload[field] = payload[field].trim();
   payload.attendees = Number(payload.attendees);
   try {
     const response = await fetch("/api/plan", {
@@ -346,11 +384,44 @@ document.querySelector("#approval-list").addEventListener("click", async (event)
     const planResponse = await fetch(`/api/plan/${encodeURIComponent(currentPlan.id)}`);
     if (!planResponse.ok) throw new Error("Decision saved, but the updated audit log could not be loaded.");
     renderPlan(await planResponse.json());
-    showNotice(decision === "approved" ? "Approved — ready for a person to send. Nothing was sent." : "Decision recorded. No message was sent.");
+    showNotice(decision === "approved" ? "Approved — ready for a person to send. No outreach was sent." : "Decision recorded. No outreach was sent.");
   } catch (error) {
     showNotice(error.message || "Could not record the decision.", true);
     button.disabled = false;
   }
 });
+
+document.querySelector("#approval-list").addEventListener("input", (event) => {
+  const textarea = event.target.closest(".approval-draft");
+  if (!textarea) return;
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight}px`;
+});
+
+document.querySelectorAll("[data-scroll-to-form]").forEach((button) => {
+  button.addEventListener("click", () => form.scrollIntoView({ behavior: "smooth", block: "start" }));
+});
+
+document.querySelector("#sample-plan-button").addEventListener("click", async () => {
+  const button = document.querySelector("#sample-plan-button");
+  button.disabled = true;
+  try {
+    const response = await fetch("/static/sample-plan.json", { cache: "force-cache" });
+    if (!response.ok) throw new Error("The saved sample plan could not be loaded.");
+    const plan = await response.json();
+    renderPlan({ ...plan, sample_from_saved_run: true }, { sample: true });
+    results.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    showNotice(error.message || "The saved sample plan could not be loaded.", true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+const traceDetails = document.querySelector("#trace-details");
+const traceBreakpoint = window.matchMedia("(max-width: 719px)");
+const setTraceDefault = () => { traceDetails.open = !traceBreakpoint.matches; };
+setTraceDefault();
+traceBreakpoint.addEventListener("change", setTraceDefault);
 
 loadPlanFromPath();

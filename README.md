@@ -2,7 +2,7 @@
 
 Turn a city, a theme, and a few desired collaborators into an evidence-backed event plan. The agent researches comparable events, learns from partner calendars, ranks venue leads, maps hosts and ecosystem partners, gathers web and X resources, then prepares an operating runbook and outreach drafts.
 
-**The human stays in control:** the agent does not contact partners, book venues, or send messages. Approval changes a draft to “approved — ready to send” and writes an audit entry; a person still has to send it outside this app.
+**The human stays in control:** partner outreach is never sent automatically, and the app never books venues. Approval changes a draft to “approved — ready to send” and writes an audit entry; a person still has to send it outside this app. A verified Keiki turn may send its plan link to the organizer.
 
 ## Why it matters
 

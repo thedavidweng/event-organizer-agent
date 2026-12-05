@@ -41,6 +41,19 @@ REQUEST_TIMEOUT = 8
 PLAN_RATE_LIMIT = 8
 PLAN_RATE_WINDOW_SECONDS = 600
 _PLAN_REQUESTS_BY_IP: dict[str, list[float]] = {}
+LUMA_CITY_ALIASES = {
+    "san-francisco": "sf",
+    "sanfrancisco": "sf",
+    "sf-bay-area": "sf",
+    "bay-area": "sf",
+    "new-york": "nyc",
+    "new-york-city": "nyc",
+    "nyc": "nyc",
+    "manhattan": "nyc",
+    "brooklyn": "nyc",
+    "los-angeles": "la",
+    "la": "la",
+}
 
 CURATED_VENUES = {
     "vancouver": [
@@ -218,6 +231,25 @@ def compact(text: Any, limit: int = 260) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def indefinite_article(phrase: str) -> str:
+    first = re.match(r"[A-Za-z]+", phrase.strip())
+    if not first:
+        return "a"
+    word = first.group(0)
+    lower = word.casefold()
+    if lower.startswith(("honest", "honor", "hour", "heir")):
+        return "an"
+    if lower.startswith(("uni", "use", "euro", "ewe", "one", "once")):
+        return "a"
+    if word.isupper() and len(word) > 1 and word[0] in "AEFHILMNORSX":
+        return "an"
+    return "an" if lower[0] in "aeiou" else "a"
+
+
+def count_phrase(count: int, singular: str, plural: str | None = None) -> str:
+    return f"{count} {singular if count == 1 else plural or f'{singular}s'}"
+
+
 def extract_next_data(html: str) -> dict[str, Any] | None:
     match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html)
     if not match:
@@ -323,7 +355,8 @@ def parse_luma_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], d
 
 
 def fetch_luma_city(city: str) -> dict[str, Any]:
-    slug = normalize_slug(city)
+    normalized_slug = normalize_slug(city)
+    slug = LUMA_CITY_ALIASES.get(normalized_slug, normalized_slug)
     errors: list[str] = []
     place = None
     events: list[dict[str, Any]] = []
@@ -549,7 +582,11 @@ def select_comparable_events(
     city: str | None = None,
 ) -> list[dict[str, Any]]:
     if city:
-        events = [event for event in events if event_matches_city(event, city)]
+        events = sorted(
+            (event for event in events if event_matches_city(event, city)),
+            key=lambda event: (event.get("score", 0), event.get("guest_count", 0)),
+            reverse=True,
+        )
     selected = list(events[:limit])
     selected_ids = {str(event.get("id")) for event in selected}
     for company in companies:
@@ -559,6 +596,24 @@ def select_comparable_events(
             selected.append(partner_event)
             selected_ids.add(str(partner_event.get("id")))
     return selected
+
+
+def select_partner_format_history(
+    events: list[dict[str, Any]],
+    companies: list[str],
+    city: str,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    requested_companies = {dedupe_key(company) for company in companies}
+    history = []
+    for event in events:
+        source = event.get("source", "")
+        if not source.startswith("partner calendar: ") or event_matches_city(event, city):
+            continue
+        company = source.removeprefix("partner calendar: ").strip()
+        if dedupe_key(company) in requested_companies:
+            history.append(event)
+    return sorted(history, key=lambda event: (event.get("score", 0), event.get("guest_count", 0)), reverse=True)[:limit]
 
 
 def dedupe_key(text: str) -> str:
@@ -859,26 +914,46 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
     return output[:8]
 
 
-def make_outreach(city: str, theme: str, companies: list[str], attendees: int, venues: list[dict[str, Any]], partners: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    venue = venues[0]["name"] if venues else "the shortlisted venue"
+def make_outreach(
+    city: str,
+    theme: str,
+    companies: list[str],
+    attendees: int,
+    venues: list[dict[str, Any]],
+    partners: list[dict[str, Any]],
+    has_local_evidence: bool = False,
+) -> list[dict[str, Any]]:
+    venue = venues[0]["name"] if venues else ""
     partner = partners[0]["name"] if partners else (companies[0] if companies else "your team")
     company_line = ", ".join(companies) if companies else "relevant ecosystem partners"
+    article = indefinite_article(theme)
+    partner_evidence = (
+        f"Local comparable events suggest a possible fit with {company_line}."
+        if has_local_evidence
+        else f"We're exploring whether {company_line} may be a fit for this event."
+    )
+    venue_title = f"Check availability at {venue}" if venue else f"Ask about venue options in {city}"
+    venue_body = (
+        f"Hello — I'm exploring {venue} for {article} {theme} event in {city}."
+        if venue
+        else f"Hello — we're looking for a suitable space in {city} for {article} {theme} event."
+    )
     return [
         {
             "id": "partner-outreach",
             "kind": "Partner outreach",
             "title": f"Ask {partner} to co-host or sponsor",
             "status": "pending",
-            "why": "Partnerships affect money, distribution and speakers, so the agent drafts but never sends without approval.",
-            "body": f"Hi {partner} team — I'm organizing a {theme} event in {city} for roughly {attendees} builders and operators. Based on comparable Luma events and local ecosystem research, there is a strong fit with {company_line}. Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs? I can share the one-page brief and draft run of show.",
+            "why": "Partnerships affect money, distribution and speakers, so the agent prepares outreach for human review.",
+            "body": f"Hi {partner} team — I'm organizing {article} {theme} event in {city} for roughly {attendees} builders and operators. {partner_evidence} Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs? I can share the one-page brief and draft run of show.",
         },
         {
             "id": "venue-inquiry",
             "kind": "Venue inquiry",
-            "title": f"Check availability at {venue}",
+            "title": venue_title,
             "status": "pending",
             "why": "A venue inquiry creates a real-world commitment thread; a human must approve the exact dates, budget ceiling and requirements.",
-            "body": f"Hello — I'm exploring {venue} for a {theme} event in {city}. Expected attendance is about {attendees}. Could you share availability in the next 6-10 weeks, rental pricing, included AV/staffing, insurance requirements, catering rules and any blackout dates? We are comparing a shortlist and hope to hold a date this week.",
+            "body": f"{venue_body} Expected attendance is about {attendees}. Could you share recommendations, availability in the next 6-10 weeks, rental pricing, included AV/staffing, insurance requirements, catering rules and any blackout dates?",
         },
         {
             "id": "speaker-invites",
@@ -886,7 +961,7 @@ def make_outreach(city: str, theme: str, companies: list[str], attendees: int, v
             "title": "Invite speakers and demo judges",
             "status": "pending",
             "why": "Names and personalized notes are suggested from evidence, but sending reputationally sensitive messages stays human-approved.",
-            "body": f"Hi — we're assembling a small speaker and judge bench for a {theme} event in {city}. The format is a focused demo night with practical operator lessons, not a generic panel. Would you be interested in giving a 10-minute talk or judging demos? Happy to send the brief and coordinate around your schedule.",
+            "body": f"Hi — we're assembling a small speaker and judge bench for {article} {theme} event in {city}. The format is a focused demo night with practical operator lessons, not a generic panel. Would you be interested in giving a 10-minute talk or judging demos? Happy to send the brief and coordinate around your schedule.",
         },
     ]
 
@@ -943,8 +1018,8 @@ def build_runbook(theme: str, city: str, attendees: int) -> list[dict[str, str]]
 
 def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
     started = time.time()
-    city = compact(payload.get("city") or "Vancouver", 80)
-    theme = compact(payload.get("theme") or "AI agent builder showcase", 140)
+    city = compact(payload.get("city"), 80) or "Vancouver"
+    theme = compact(payload.get("theme"), 140) or "AI agent builder showcase"
     companies_raw = payload.get("companies") or ""
     companies = [compact(x, 60) for x in re.split(r"[,;\n]+", companies_raw) if x.strip()][:5]
     try:
@@ -960,31 +1035,58 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
     luma = fetch_luma_city(city)
     raw_events = luma.get("events", [])
     city_events = score_events([event_record(x) for x in raw_events], theme, companies)
+    city_trace_index = len(trace)
     if city_events:
-        log("Search Luma city events", f"Parsed {len(city_events)} public events from {luma.get('url')}", "done")
+        log(
+            "Search Luma city events",
+            f"Parsed {count_phrase(len(city_events), 'public event')} from {luma.get('url')}",
+            "done" if luma.get("state") == "live" else "fallback",
+        )
     else:
-        log("Search Luma city events", "; ".join(luma.get("errors", [])[:2]) or "No public Luma events found", "failed")
+        log(
+            "Search Luma city events",
+            "; ".join(luma.get("errors", [])[:2]) or "No public Luma events found",
+            "fallback" if luma.get("state") != "failed" else "failed",
+        )
 
     enriched_city_events, detail_errors = enrich_event_records(city_events)
     detail_states = [event.get("detail_state") for event in enriched_city_events if event.get("detail_state")]
     luma_detail_state = combined_source_state(detail_states, any(event.get("detail_state") in {"live", "cache"} for event in enriched_city_events))
+    enriched_count = sum(1 for event in enriched_city_events if event.get("detail_state") in {"live", "cache"})
     log(
         "Enrich Luma event details",
-        f"Enriched {sum(1 for event in enriched_city_events if event.get('detail_state') in {'live', 'cache'})} of {len(city_events)} city events with host and attendance details",
-        "done" if luma_detail_state in {"live", "cache"} else "failed",
+        f"Enriched {count_phrase(enriched_count, 'event')} of {count_phrase(len(city_events), 'city event')} with host and attendance details",
+        "done" if luma_detail_state == "live" else "fallback" if city_events or not detail_states else "failed",
     )
 
     partner_events: list[dict[str, Any]] = []
     partner_states: list[str] = []
     partner_errors: list[str] = []
+    partner_calendar_lookup_states: dict[str, str] = {}
     for company in companies:
         calendar, calendar_errors = fetch_company_calendar(company)
-        partner_errors.extend(f"{company}: {error}" for error in calendar_errors)
-        calendar_state = calendar.get("lookup_state", "failed") if calendar else "failed"
+        calendar_not_found = not calendar and (
+            not calendar_errors or all("returned HTTP 404" in error for error in calendar_errors)
+        )
+        partner_errors.extend(
+            f"{company}: {error}"
+            for error in calendar_errors
+            if not calendar_not_found
+        )
+        calendar_state = (
+            calendar.get("lookup_state", "failed")
+            if calendar
+            else "fallback"
+            if calendar_not_found
+            else "failed"
+        )
+        partner_calendar_lookup_states[dedupe_key(company)] = (
+            "missing" if not calendar else calendar_state
+        )
         log(
             f"Resolve {company} Luma calendar",
             f"Resolved {calendar.get('name') or calendar.get('title') or calendar.get('api_id')}" if calendar else "No matching public Luma calendar found",
-            "done" if calendar else "failed",
+            "done" if calendar and calendar_state == "live" else "fallback" if calendar or calendar_state == "fallback" else "failed",
         )
         entries: list[dict[str, Any]] = []
         history_state = "failed"
@@ -1000,9 +1102,12 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
             partner_events.append(event_record(raw))
         log(
             f"Read {company} past calendar events",
-            f"Added {len(entries)} past events from {calendar.get('name') or company}" if entries else "No past events returned",
-            "done" if entries else "failed",
+            f"Added {count_phrase(len(entries), 'past event')} from {calendar.get('name') or company}" if entries else "No past events returned",
+            "done" if entries and history_state == "live" else "fallback" if entries or not calendar or history_error == "calendar history unavailable" else "failed",
         )
+
+    if not companies:
+        log("Resolve partner calendars", "Skipped — no partner companies were entered", "skipped")
 
     scored_partner_events = score_events(partner_events, theme, companies)
     merged_by_id: dict[str, dict[str, Any]] = {}
@@ -1035,14 +1140,64 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
             }
         )
     resources = resources[:20]
-    log("Search web resources", f"Collected {web_resource_count} web results", "done" if web_resource_count else "failed")
-    log("Search X resources", f"Collected {len(x_resources)} {'exploratory ' if x_state == 'fallback' else ''}X results and {len(known_handles)} known host handles", "done" if x_state != "failed" else "failed")
+    other_source_data = bool(city_events or partner_events or x_resources or known_handles)
+    log(
+        "Search web resources",
+        f"Collected {count_phrase(web_resource_count, 'web result')}",
+        "done" if web_resource_count and web_state == "live" else "fallback" if web_resource_count or other_source_data or not web_errors else "failed",
+    )
+    log(
+        "Search X resources",
+        f"Collected {count_phrase(len(x_resources), 'exploratory X result' if x_state == 'fallback' else 'X result')} and {count_phrase(len(known_handles), 'known host handle')}",
+        "done" if x_resources and x_state == "live" else "fallback" if x_resources or other_source_data or not x_errors else "failed",
+    )
     venues = derive_venues(parsed_events, city, attendees, theme, companies)
-    log("Rank venues", f"Ranked {len(venues)} venue candidates using observed attendance, local evidence and fit", "done" if venues else "failed")
+    venue_status = (
+        "done"
+        if any(venue.get("source_type") in {"luma", "partner-calendar"} for venue in venues)
+        else "fallback"
+        if venues
+        else "failed"
+    )
+    log(
+        "Rank venues",
+        f"Ranked {count_phrase(len(venues), 'venue candidate')} using observed attendance, local evidence and fit",
+        venue_status,
+    )
     partners = recommend_partners(parsed_events, resources, companies, city)
-    log("Map partner graph", f"Identified {len(partners)} collaborator/community targets", "done" if partners else "failed")
+    for partner in partners:
+        if (
+            partner.get("type") == "Requested collaborator"
+            and partner_calendar_lookup_states.get(dedupe_key(partner.get("name", ""))) in {"failed", "missing"}
+        ):
+            partner["confidence"] = "low"
+    partner_status = (
+        "done"
+        if any(partner.get("type") != "Requested collaborator" for partner in partners)
+        else "fallback"
+        if partners
+        else "fallback"
+    )
+    log(
+        "Map partner graph",
+        f"Identified {count_phrase(len(partners), 'collaborator/community target')}",
+        partner_status,
+    )
+    if not city_events and luma.get("state") == "failed" and (partner_events or web_resource_count or x_resources or venues):
+        trace[city_trace_index]["status"] = "fallback"
+    if other_source_data:
+        for item in trace:
+            if item["status"] == "failed" and (
+                item["step"].startswith(("Resolve ", "Read "))
+                or item["step"] in {"Search Luma city events", "Search web resources", "Search X resources"}
+            ):
+                item["status"] = "fallback"
 
-    partner_state = combined_source_state(partner_states, bool(partner_events))
+    partner_state = (
+        "skipped"
+        if not companies
+        else combined_source_state(partner_states, bool(partner_events or city_events or resources))
+    )
     source_health = {
         "luma_city": luma.get("state", "failed"),
         "luma_detail": luma_detail_state,
@@ -1051,11 +1206,16 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
         "x": x_state,
     }
     errors = list(luma.get("errors", [])) + detail_errors + partner_errors + web_errors + x_errors
-    approvals = make_outreach(city, theme, companies, attendees, venues, partners)
-    best_event = parsed_events[0] if parsed_events else None
+    local_events = [event for event in parsed_events if event_matches_city(event, city)]
+    approvals = make_outreach(city, theme, companies, attendees, venues, partners, has_local_evidence=bool(local_events))
+    best_event = local_events[0] if local_events else None
     best_venue = venues[0] if venues else None
     company_sentence = ", ".join(companies) if companies else "local ecosystem partners"
-    concept = f"A {attendees}-person {theme} gathering in {city}, co-created with {company_sentence}, using proven local event formats rather than starting from a blank page."
+    concept = (
+        f"A {attendees}-person {theme} gathering in {city}, co-created with {company_sentence}, grounded in comparable local event formats."
+        if local_events
+        else f"A {attendees}-person {theme} gathering in {city}, co-created with {company_sentence}, developed from the brief because no local comparable events were found in this run."
+    )
     if best_event:
         concept += f" Closest observed comparable: {best_event['name']}."
     plan = {
@@ -1071,6 +1231,7 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
             "confidence": "medium" if parsed_events or resources else "low",
         },
         "events": select_comparable_events(parsed_events, companies, city=city),
+        "partner_format_history": select_partner_format_history(parsed_events, companies, city),
         "luma_rungs": luma.get("rungs", []),
         "venues": venues,
         "partners": partners,
@@ -1172,13 +1333,13 @@ async def api_decision(request):
         "item_id": item_id,
         "title": found.get("title", ""),
         "note": (
-            "Approved edited draft for a human to send; no message was sent."
+            "Approved edited draft for a human to send; no outreach was sent."
             if decision == "approved" and body_changed
-            else "Approved for a human to send; no message was sent."
+            else "Approved for a human to send; no outreach was sent."
             if decision == "approved"
-            else "Draft edit saved; no message was sent."
+            else "Draft edit saved; no outreach was sent."
             if decision == "edited"
-            else "Draft rejected; no message was sent."
+            else "Draft rejected; no outreach was sent."
         ),
     }
     if decision in {"approved", "edited"}:

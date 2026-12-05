@@ -316,6 +316,7 @@ class AppTests(unittest.TestCase):
         venues = app.derive_venues(events, "Vancouver", 120, "AI agents", ["Cognition"])
         partners = app.recommend_partners(events, [], ["Cognition", "Devin"], "Vancouver")
         visible_events = app.select_comparable_events(events, ["Cognition", "Devin"], city="Vancouver")
+        format_history = app.select_partner_format_history(events, ["Cognition", "Devin"], "Vancouver")
 
         self.assertTrue(venues)
         self.assertFalse(any("San Francisco" in venue.get("address", "") for venue in venues))
@@ -328,6 +329,10 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("Bay Area Organizer", [partner["name"] for partner in partners])
         self.assertNotIn("Rio Community Organizer", [partner["name"] for partner in partners])
         self.assertEqual([event["id"] for event in visible_events], ["local-event"])
+        self.assertEqual(
+            [event["name"] for event in format_history],
+            ["Cognition San Francisco Meetup", "Devin Meetup Rio de Janeiro"],
+        )
 
     def test_future_events_do_not_count_as_observed_attendance(self):
         future_start = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
@@ -353,6 +358,22 @@ class AppTests(unittest.TestCase):
         self.assertEqual(venue["max_attendance"], 0)
         self.assertNotIn("Observed", venue["capacity"])
         self.assertTrue(any(line.startswith("upcoming: 1") for line in venue["evidence"]))
+
+    def test_luma_city_aliases_resolve_before_api_and_static_fallback(self):
+        with patch("app.api_json", return_value=(None, "place unavailable", "failed")) as api_json:
+            with patch("app.http_get", return_value=SimpleNamespace(status_code=200, text="")) as http_get:
+                result = app.fetch_luma_city("San Francisco")
+
+        self.assertEqual(api_json.call_args.args[1], {"slug": "sf"})
+        self.assertEqual(http_get.call_args.args[0], "https://luma.com/sf")
+        self.assertEqual(result["url"], "https://luma.com/sf")
+
+    def test_articles_and_count_labels_use_singular_and_sound(self):
+        self.assertEqual(app.indefinite_article("AI agents hackathon"), "an")
+        self.assertEqual(app.indefinite_article("hour-long workshop"), "an")
+        self.assertEqual(app.indefinite_article("university showcase"), "a")
+        self.assertEqual(app.count_phrase(1, "entry", "entries"), "1 entry")
+        self.assertEqual(app.count_phrase(2, "entry", "entries"), "2 entries")
 
     def test_unicode_partner_names_remain_distinct_in_graph_and_outreach(self):
         companies = ["腾讯", "百度"]
@@ -397,6 +418,136 @@ class AppTests(unittest.TestCase):
         host_partner = next(partner for partner in plan["partners"] if partner["name"] == "Cognition Host")
         self.assertEqual(host_partner["x_url"], "https://x.com/coghost")
 
+    def test_whitespace_city_and_theme_use_defaults(self):
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            plan = app.create_plan({"city": "  ", "theme": "\n ", "companies": "", "attendees": 120})
+
+        self.assertEqual(plan["input"]["city"], "Vancouver")
+        self.assertEqual(plan["input"]["theme"], "AI agent builder showcase")
+
+    def test_missing_calendar_uses_fallback_and_lowers_requested_partner_confidence(self):
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            stack.enter_context(
+                patch(
+                    "app.fetch_company_calendar",
+                    side_effect=lambda company: (None, ["https://api.lu.ma/url returned HTTP 404"]) if company == "Cognition" else (
+                        {"api_id": "cal-devin", "name": "Devin calendar", "lookup_state": "live"},
+                        [],
+                    ),
+                )
+            )
+            plan = app.create_plan(
+                {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition, Devin", "attendees": 120}
+            )
+
+        cognition = next(partner for partner in plan["partners"] if partner["name"] == "Cognition")
+        resolution = next(item for item in plan["agent_trace"] if item["step"] == "Resolve Cognition Luma calendar")
+        history = next(item for item in plan["agent_trace"] if item["step"] == "Read Cognition past calendar events")
+        self.assertEqual(cognition["confidence"], "low")
+        self.assertEqual(resolution["status"], "fallback")
+        self.assertEqual(history["status"], "fallback")
+
+    def test_partner_calendars_are_skipped_when_no_companies_are_entered(self):
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            plan = app.create_plan({"city": "Vancouver", "theme": "AI agents", "companies": "", "attendees": 120})
+
+        self.assertEqual(plan["source_health"]["partner_calendars"], "skipped")
+        skipped = next(item for item in plan["agent_trace"] if item["step"] == "Resolve partner calendars")
+        self.assertEqual(skipped["status"], "skipped")
+
+    def test_plan_copy_stays_cautious_without_local_evidence(self):
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "app.fetch_luma_city",
+                    return_value={"events": [], "errors": ["Luma unavailable"], "state": "failed", "rungs": []},
+                )
+            )
+            stack.enter_context(patch("app.enrich_event_records", return_value=([], [])))
+            stack.enter_context(patch("app.fetch_company_calendar", return_value=(None, [])))
+            stack.enter_context(patch("app.collect_web_resources", return_value=([], [], {"luma": "failed"})))
+            stack.enter_context(patch("app.fetch_x_resources", return_value=([], [], "failed")))
+            stack.enter_context(patch("app.save_plan"))
+            plan = app.create_plan(
+                {"city": "Atlantis", "theme": "AI agents", "companies": "Cognition", "attendees": 120}
+            )
+
+        partner_draft, venue_draft = plan["approvals"][:2]
+        self.assertIn("no local comparable events were found", plan["summary"]["concept"])
+        self.assertNotIn("proven local event formats", plan["summary"]["concept"])
+        self.assertNotIn("strong fit", partner_draft["body"])
+        self.assertNotIn("Based on comparable Luma events", partner_draft["body"])
+        self.assertIn("exploring whether", partner_draft["body"])
+        self.assertNotIn("the shortlisted venue", venue_draft["body"])
+        self.assertIn("looking for a suitable space", venue_draft["body"])
+        cognition = next(partner for partner in plan["partners"] if partner["name"] == "Cognition")
+        self.assertEqual(cognition["confidence"], "low")
+
+    def test_plan_uses_local_event_as_comparable_and_separates_partner_formats(self):
+        local_event = event_payload(
+            "vancouver-local",
+            "Vancouver AI Builders Night",
+            "Harbour Hall",
+            "10 Water St, Vancouver",
+            "Local Host",
+            "localhost",
+            70,
+        )
+        remote_event = event_payload(
+            "devin-rio",
+            "Devin Meetup Rio de Janeiro",
+            "Rio Hub",
+            "Rua Example, Rio de Janeiro",
+            "Rio Host",
+            "riohost",
+            500,
+        )
+        remote_event["event"]["geo_address_info"]["city"] = "Rio de Janeiro"
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "app.fetch_luma_city",
+                    return_value={"events": [local_event], "errors": [], "url": "https://luma.com/vancouver", "state": "live", "rungs": []},
+                )
+            )
+            stack.enter_context(patch("app.enrich_event_records", side_effect=lambda records: (records, [])))
+            stack.enter_context(
+                patch(
+                    "app.fetch_company_calendar",
+                    side_effect=lambda company: (
+                        {"api_id": f"cal-{company}", "name": f"{company} calendar", "lookup_state": "live"},
+                        [],
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "app.fetch_calendar_history",
+                    side_effect=lambda calendar_id: (
+                        ([remote_event] if calendar_id == "cal-Devin" else []),
+                        None if calendar_id == "cal-Devin" else "calendar history unavailable",
+                        "live",
+                    ),
+                )
+            )
+            stack.enter_context(patch("app.collect_web_resources", return_value=([], [], {})))
+            stack.enter_context(patch("app.fetch_x_resources", return_value=([], [], "failed")))
+            stack.enter_context(patch("app.save_plan"))
+            plan = app.create_plan(
+                {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition, Devin", "attendees": 120}
+            )
+
+        self.assertEqual([event["id"] for event in plan["events"]], ["vancouver-local"])
+        self.assertEqual(plan["summary"]["best_comparable"]["id"], "vancouver-local")
+        self.assertEqual([event["name"] for event in plan["partner_format_history"]], ["Devin Meetup Rio de Janeiro"])
+
     def test_approval_endpoint_records_audit_and_never_marks_sent(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             with ExitStack() as stack:
@@ -437,7 +588,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(approved_body["approval"]["status"], "approved — ready to send")
             saved = app.read_plans()[plan["id"]]
             self.assertEqual(saved["audit"][-1]["action"], "approved")
-            self.assertIn("no message was sent", saved["audit"][-1]["note"])
+            self.assertIn("no outreach was sent", saved["audit"][-1]["note"])
 
             class GetPlanRequest:
                 path_params = {"plan_id": plan["id"]}
@@ -453,7 +604,7 @@ class AppTests(unittest.TestCase):
                             "item_id": plan["approvals"][0]["id"],
                             "decision": "sent",
                         }
-                    }
+                    )
                 )
             )
             self.assertEqual(rejected_sent.status_code, 400)
