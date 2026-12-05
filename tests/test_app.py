@@ -171,7 +171,7 @@ class AppTests(unittest.TestCase):
                                 "plan_id": plan["id"],
                                 "item_id": "draft-1",
                                 "decision": "edited",
-                                "body": "Updated draft for the organizer",
+                                "body": "Edited draft — organizer’s ask remains exact ✓",
                                 "edit_token": "token-123",
                             }
                         )
@@ -184,7 +184,7 @@ class AppTests(unittest.TestCase):
                                 "plan_id": plan["id"],
                                 "item_id": "draft-1",
                                 "decision": "approved",
-                                "body": "Final approved draft text",
+                                "body": "Final approved draft — it’s still exact ✓",
                                 "edit_token": "token-123",
                             }
                         )
@@ -196,8 +196,8 @@ class AppTests(unittest.TestCase):
         self.assertEqual(json.loads(edit.body)["approval"]["status"], "edited")
         self.assertEqual(approved.status_code, 200)
         self.assertEqual(saved["approvals"][0]["status"], "approved — ready to send")
-        self.assertEqual(saved["approvals"][0]["body"], "Final approved draft text")
-        self.assertEqual(saved["audit"][-1]["body"], "Final approved draft text")
+        self.assertEqual(saved["approvals"][0]["body"], "Final approved draft — it’s still exact ✓")
+        self.assertEqual(saved["audit"][-1]["body"], "Final approved draft — it’s still exact ✓")
         self.assertIn("edited draft", saved["audit"][-1]["note"])
 
     def test_api_json_replays_cached_success_after_request_failure(self):
