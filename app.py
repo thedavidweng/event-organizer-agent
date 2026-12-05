@@ -1181,7 +1181,8 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
             existing_keys.update((name_key, domain_key))
             if len(curated_partners) == 3:
                 break
-    return (evidence_partners + curated_partners + exploratory_partners)[:8]
+    ranked_partners = (evidence_partners + exploratory_partners)[:8]
+    return ranked_partners + curated_partners
 
 
 def make_outreach(

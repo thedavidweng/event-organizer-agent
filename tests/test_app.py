@@ -1468,7 +1468,7 @@ class AppTests(unittest.TestCase):
         self.assertTrue(curated_positions)
         self.assertLess(max(evidence_positions), min(curated_positions))
 
-    def test_vancouver_curated_partners_fill_only_remaining_slots(self):
+    def test_vancouver_curated_partners_follow_eight_evidence_slots(self):
         events = [
             {
                 "name": "Local Builders Night",
@@ -1481,7 +1481,15 @@ class AppTests(unittest.TestCase):
 
         partners = app.recommend_partners(events, [], ["Cognition"], "Vancouver")
         curated = [partner for partner in partners if partner["confidence"] == "curated"]
-        limited = app.recommend_partners([], [], [f"Requested {index}" for index in range(7)], "Vancouver")
+        requested = [f"Requested {index}" for index in range(7)]
+        limited = app.recommend_partners([], [], requested, "Vancouver")
+        with_exploratory = app.recommend_partners(
+            [],
+            [{"kind": "partner", "url": "https://research.example.org/", "title": "Research partner"}],
+            requested,
+            "Vancouver",
+        )
+        full = app.recommend_partners([], [], [f"Requested {index}" for index in range(8)], "Vancouver")
         deduplicated = app.recommend_partners([], [], ["BC Tech Association"], "Vancouver")
 
         self.assertEqual([partner["name"] for partner in partners[:3]], ["Cognition", "Vancouver Builders", "Local Host"])
@@ -1491,17 +1499,26 @@ class AppTests(unittest.TestCase):
             all(partner["evidence"] == ["Curated local ecosystem lead — verify fit and contacts"] for partner in curated)
         )
         self.assertEqual(len(partners), 6)
-        self.assertEqual(len(limited), 8)
-        self.assertEqual(sum(partner["confidence"] == "curated" for partner in limited), 1)
+        self.assertEqual(len(limited), 10)
+        self.assertEqual(sum(partner["confidence"] != "curated" for partner in full), 8)
+        self.assertEqual(sum(partner["confidence"] == "curated" for partner in full), 3)
+        self.assertEqual(len(full), 11)
+        self.assertEqual([partner["confidence"] for partner in full[-3:]], ["curated"] * 3)
+        self.assertEqual(
+            [partner["name"] for partner in with_exploratory[:8]],
+            requested + ["research.example.org"],
+        )
+        self.assertEqual([partner["confidence"] for partner in with_exploratory[-3:]], ["curated"] * 3)
         self.assertEqual(sum(partner["name"] == "BC Tech Association" for partner in deduplicated), 1)
 
     def test_other_cities_have_no_curated_partners_or_vancouver_runbook_step(self):
         for city in ("Toronto", "Vancouver Island"):
             with self.subTest(city=city):
-                partners = app.recommend_partners([], [], [], city)
+                partners = app.recommend_partners([], [], [f"Requested {index}" for index in range(11)], city)
                 runbook = app.build_runbook("AI agents", city, 120)
 
                 self.assertFalse(any(partner["confidence"] == "curated" for partner in partners))
+                self.assertEqual(len(partners), 8)
                 self.assertFalse(any("SkyTrain" in item["action"] for item in runbook))
                 self.assertFalse(any("Luma's Vancouver city calendar" in item["action"] for item in runbook))
 
