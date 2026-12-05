@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -42,6 +43,7 @@ REQUEST_TIMEOUT = 8
 PLAN_RATE_LIMIT = 8
 PLAN_RATE_WINDOW_SECONDS = 600
 _PLAN_REQUESTS_BY_IP: dict[str, list[float]] = {}
+PLAN_LOCK = threading.Lock()
 LUMA_CITY_ALIASES = {
     "san-francisco": "sf",
     "sanfrancisco": "sf",
@@ -155,13 +157,14 @@ def read_plans() -> dict[str, Any]:
 def write_plans(plans: dict[str, Any]) -> None:
     tmp = PLANS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(plans, indent=2))
-    tmp.replace(PLANS_FILE)
+    os.replace(tmp, PLANS_FILE)
 
 
 def save_plan(plan: dict[str, Any]) -> None:
-    plans = read_plans()
-    plans[plan["id"]] = plan
-    write_plans(plans)
+    with PLAN_LOCK:
+        plans = read_plans()
+        plans[plan["id"]] = plan
+        write_plans(plans)
 
 
 def seed_cache_if_needed() -> None:
@@ -1403,53 +1406,54 @@ async def api_decision(request):
     decision = payload.get("decision")
     if decision not in {"approved", "rejected", "edited"}:
         return JSONResponse({"error": "Decision must be approved, rejected or edited"}, status_code=400)
-    plans = read_plans()
-    plan = plans.get(plan_id)
-    if not plan:
-        return JSONResponse({"error": "Plan not found"}, status_code=404)
-    edit_token = payload.get("edit_token") or request.headers.get("X-Edit-Token")
-    if not edit_token:
-        return JSONResponse({"error": "Open this plan from the organizer's device to approve changes"}, status_code=401)
-    if not plan.get("edit_token") or not secrets.compare_digest(str(edit_token), str(plan["edit_token"])):
-        return JSONResponse({"error": "This plan's edit token is not valid"}, status_code=403)
-    found = None
-    for item in plan.get("approvals", []):
-        if item.get("id") == item_id:
-            found = item
-            break
-    if not found:
-        return JSONResponse({"error": "Approval item not found"}, status_code=404)
-    body = payload.get("body")
-    body_changed = isinstance(body, str) and body != found.get("body", "")
-    if decision in {"approved", "edited"} and isinstance(body, str):
-        found["body"] = compact(body, 1800)
-    if decision == "approved":
-        found["status"] = "approved — ready to send"
-        found["decision"] = "approved"
-    else:
-        found["status"] = decision
-        found["decision"] = decision
-    found["decided_at"] = utc_now()
-    audit_entry = {
-        "at": found["decided_at"],
-        "action": decision,
-        "item_id": item_id,
-        "title": found.get("title", ""),
-        "note": (
-            "Approved edited draft for a human to send; no outreach was sent."
-            if decision == "approved" and body_changed
-            else "Approved for a human to send; no outreach was sent."
-            if decision == "approved"
-            else "Draft edit saved; no outreach was sent."
-            if decision == "edited"
-            else "Draft rejected; no outreach was sent."
-        ),
-    }
-    if decision in {"approved", "edited"}:
-        audit_entry["body"] = found.get("body", "")
-    plan.setdefault("audit", []).append(audit_entry)
-    write_plans(plans)
-    return JSONResponse({"ok": True, "approval": found, "plan_id": plan_id})
+    with PLAN_LOCK:
+        plans = read_plans()
+        plan = plans.get(plan_id)
+        if not plan:
+            return JSONResponse({"error": "Plan not found"}, status_code=404)
+        edit_token = payload.get("edit_token") or request.headers.get("X-Edit-Token")
+        if not edit_token:
+            return JSONResponse({"error": "Open this plan from the organizer's device to approve changes"}, status_code=401)
+        if not plan.get("edit_token") or not secrets.compare_digest(str(edit_token), str(plan["edit_token"])):
+            return JSONResponse({"error": "This plan's edit token is not valid"}, status_code=403)
+        found = None
+        for item in plan.get("approvals", []):
+            if item.get("id") == item_id:
+                found = item
+                break
+        if not found:
+            return JSONResponse({"error": "Approval item not found"}, status_code=404)
+        body = payload.get("body")
+        body_changed = isinstance(body, str) and body != found.get("body", "")
+        if decision in {"approved", "edited"} and isinstance(body, str):
+            found["body"] = compact(body, 1800)
+        if decision == "approved":
+            found["status"] = "approved — ready to send"
+            found["decision"] = "approved"
+        else:
+            found["status"] = decision
+            found["decision"] = decision
+        found["decided_at"] = utc_now()
+        audit_entry = {
+            "at": found["decided_at"],
+            "action": decision,
+            "item_id": item_id,
+            "title": found.get("title", ""),
+            "note": (
+                "Approved edited draft for a human to send; no outreach was sent."
+                if decision == "approved" and body_changed
+                else "Approved for a human to send; no outreach was sent."
+                if decision == "approved"
+                else "Draft edit saved; no outreach was sent."
+                if decision == "edited"
+                else "Draft rejected; no outreach was sent."
+            ),
+        }
+        if decision in {"approved", "edited"}:
+            audit_entry["body"] = found.get("body", "")
+        plan.setdefault("audit", []).append(audit_entry)
+        write_plans(plans)
+        return JSONResponse({"ok": True, "approval": found, "plan_id": plan_id})
 
 
 def parse_message_brief(text: str) -> dict[str, Any]:

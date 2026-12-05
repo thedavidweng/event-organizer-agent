@@ -164,6 +164,18 @@ class AppTests(unittest.TestCase):
                 self.assertTrue(app.allow_plan_request(request))
                 self.assertIn("192.0.2.8", requests_by_ip)
 
+    def test_plan_store_uses_atomic_replace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plans = {"plan-1": {"id": "plan-1"}}
+            original_replace = app.os.replace
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch("app.os.replace", wraps=original_replace) as replace:
+                    app.write_plans(plans)
+
+            self.assertEqual(json.loads(plans_file.read_text()), plans)
+            replace.assert_called_once_with(plans_file.with_suffix(".tmp"), plans_file)
+
     def test_edited_draft_stays_approvable_and_approval_audits_edited_text(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             plan = {
