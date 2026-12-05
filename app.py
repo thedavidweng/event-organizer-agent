@@ -890,7 +890,7 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
             "angle": "Ask for co-hosting, speaker time, credits, venue access or demo judges",
             "confidence": "high",
         }
-    for event in events[:10]:
+    for event in events:
         source = event.get("source", "")
         if source.startswith("partner calendar: ") and not event_matches_city(event, city):
             company = source.removeprefix("partner calendar: ").strip()
@@ -900,7 +900,8 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
                 line = f"Format evidence: {event_name}"
                 if line not in partner["evidence"]:
                     partner["evidence"].append(line)
-            continue
+    local_events = [event for event in events if event_matches_city(event, city)]
+    for event in local_events[:10]:
         for name in [event.get("calendar_name", "")]:
             if not name or len(name) < 3:
                 continue

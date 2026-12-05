@@ -183,6 +183,35 @@ class AppTests(unittest.TestCase):
         self.assertTrue(app.event_matches_city({"city": "Los Angeles"}, "LA"))
         self.assertTrue(app.event_matches_city({"luma_place_name": "New York"}, "NYC"))
 
+    def test_partner_graph_filters_other_cities_before_top_ten(self):
+        events = [
+            {
+                "name": f"Devin Meetup Rio de Janeiro {index}",
+                "source": "partner calendar: Devin",
+                "city": "Rio de Janeiro",
+                "host_profiles": [{"name": f"Remote Host {index}"}],
+            }
+            for index in range(10)
+        ]
+        events.append(
+            {
+                "name": "Vancouver AI Night",
+                "source": "city discovery",
+                "city": "Vancouver",
+                "calendar_name": "Vancouver AI",
+                "host_profiles": [{"name": "Vancouver Host"}],
+            }
+        )
+
+        partners = app.recommend_partners(events, [], ["Devin"], "Vancouver")
+        names = {partner["name"] for partner in partners}
+        devin = next(partner for partner in partners if partner["name"] == "Devin")
+
+        self.assertIn("Devin", names)
+        self.assertIn("Vancouver Host", names)
+        self.assertNotIn("Remote Host 0", names)
+        self.assertIn("Format evidence: Devin Meetup Rio de Janeiro 0", devin["evidence"])
+
     def test_decision_preserves_newlines_and_rejects_oversized_body(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(app, "PLANS_FILE", Path(directory) / "plans.json"):
