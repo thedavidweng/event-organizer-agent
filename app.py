@@ -1560,89 +1560,139 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         "mentor",
         "mentors",
     }
-    known_org_tokens = {"ai", "anthropic", "aws", "cognition", "devin", "google", "meta", "microsoft", "nvidia", "openai", "vercel"}
+    article_terms = {"a", "an", "the"}
+    known_org_tokens = {"anthropic", "aws", "cognition", "devin", "google", "meta", "microsoft", "nvidia", "openai", "vercel"}
+    known_org_names = {"women in ai"}
+
+    def words(value: str) -> list[str]:
+        return re.findall(r"\b[^\W_]+\b", value.casefold(), re.UNICODE)
+
+    def contains_activity(value: str) -> bool:
+        return bool(set(words(value)) & activity_terms) or bool(re.search(r"\bq\s*&\s*a\b", value, re.IGNORECASE))
 
     def looks_like_org_list(value: str) -> bool:
-        if not value.strip() or re.search(r"\bq\s*&\s*a\b", value, re.IGNORECASE):
+        clause = value.strip(" \t\r\n,;:.!?")
+        if not clause or contains_activity(clause):
             return False
-        tokens = set(re.findall(r"[a-z0-9]+", value.casefold()))
-        if tokens & activity_terms:
+        if re.search(r"[,;]|\band\b", clause, re.IGNORECASE):
+            items = [
+                item.strip()
+                for item in re.split(r"\s*(?:[,;]|\band\b)\s*", clause, flags=re.IGNORECASE)
+                if item.strip()
+            ]
+            return bool(items) and all(
+                0 < len(words(item)) <= 3
+                and not (set(words(item)) & (article_terms | activity_terms | {"on", "for"}))
+                for item in items
+            )
+        tokens = set(words(clause))
+        normalized_name = " ".join(words(clause))
+        first_letter = next((character for character in clause if character.isalpha()), "")
+        if tokens & article_terms:
             return False
-        items = [item.strip() for item in re.split(r"[,;]+", value) if item.strip()]
-        return all(
-            item[0].isupper()
-            or bool(set(re.findall(r"[a-z0-9]+", item.casefold())) & known_org_tokens)
-            for item in items
+        return (
+            normalized_name in known_org_names
+            or bool(tokens & known_org_tokens)
+            or first_letter.isupper()
         )
 
+    city_names = {
+        *CITY_SUGGESTIONS,
+        *CURATED_VENUES.keys(),
+        "paris",
+        *(alias.replace("-", " ").replace("_", " ") for family in CITY_MATCH_FAMILIES for alias in family),
+        *(alias.replace("-", " ").replace("_", " ") for alias in LUMA_CITY_ALIASES),
+    }
+    city_patterns = []
+    for city_name in sorted(city_names, key=lambda name: (-len(name), name)):
+        city_words = re.sub(r"[-_]+", " ", city_name.casefold()).split()
+        if city_words:
+            city_patterns.append(r"\s+".join(re.escape(word) for word in city_words))
+
+    def remove_spans(value: str, spans: list[tuple[int, int]]) -> str:
+        for start, end in sorted(spans, reverse=True):
+            value = value[:start] + value[end:]
+        return value
+
     location_markers = list(re.finditer(r"\s+in\s+", text, re.IGNORECASE))
-    with_matches = list(re.finditer(r"\s+with\s+", text, re.IGNORECASE))
-    companies = ""
-    core = text
-    delimiter_match = next(
-        (
-            with_match
-            for with_match in with_matches
-            if any(location_match.start() < with_match.start() for location_match in location_markers)
-        ),
-        None,
-    )
-    if delimiter_match:
-        trailing_text = text[delimiter_match.end() :].strip()
-        if looks_like_org_list(trailing_text):
-            companies = re.sub(r"[.!?]+$", "", trailing_text)
-            core = text[: delimiter_match.start()].strip()
-    elif with_matches:
-        with_match = with_matches[-1]
-        trailing_text = text[with_match.end() :].strip()
-        trailing_has_location = re.search(r"\s+in\s+[^,.;]+\s*[.!?]?$", trailing_text, re.IGNORECASE)
-        if not trailing_has_location and looks_like_org_list(trailing_text):
-            companies = re.sub(r"[.!?]+$", "", trailing_text)
-            core = text[: with_match.start()].strip()
-    location_markers = list(re.finditer(r"\s+in\s+", core, re.IGNORECASE))
+    selected_location = None
+    for location_match in location_markers:
+        suffix = text[location_match.end() :]
+        for city_pattern in city_patterns:
+            city_match = re.match(
+                rf"(?P<city>{city_pattern})(?=$|[,\.;!?]|\s+(?:with|for|about|on)\b)",
+                suffix,
+                re.IGNORECASE,
+            )
+            if city_match:
+                selected_location = (
+                    location_match.start(),
+                    location_match.end() + city_match.end("city"),
+                    city_match.group("city"),
+                )
+                break
 
-    explicit = re.search(
-        r"\bin\s+(?P<city>[^,.;]+?)\s+(?:for|about|on)\s+(?P<theme>.+?)\s*[.!?]?$",
-        core,
-        re.IGNORECASE,
-    )
-    if explicit:
-        return finish(explicit.group("city"), explicit.group("theme"), companies)
-
-    if location_markers:
+    if selected_location is None and location_markers:
         location_match = location_markers[-1]
-        candidate = core[location_match.end() :]
-        city_with_match = re.search(r"\s+with\s+", candidate, re.IGNORECASE)
-        if city_with_match:
-            city_candidate = candidate[: city_with_match.start()].strip()
-            if city_candidate and len(city_candidate) <= 80 and not re.search(r"[,;]", city_candidate):
-                theme_text = f"{core[: location_match.start()].strip()} {candidate[city_with_match.start() :].strip()}".strip()
-                return finish(city_candidate, theme_text, companies)
-        candidate_core = re.sub(r"[.!?]+$", "", candidate.strip())
-        if candidate_core and len(candidate_core) <= 80 and not re.search(r"[,;]", candidate_core):
-            return finish(candidate_core, core[: location_match.start()], companies)
+        suffix = text[location_match.end() :]
+        city_name = re.split(r"\s+with\s+|,", suffix, maxsplit=1, flags=re.IGNORECASE)[0].strip(" \t\r\n.!?")
+        if city_name and len(city_name) <= 80:
+            selected_location = (
+                location_match.start(),
+                location_match.end() + len(city_name),
+                city_name,
+            )
 
+    companies = ""
+    company_span = None
+    with_matches = list(re.finditer(r"\s+with\s+", text, re.IGNORECASE))
+    for with_match in with_matches:
+        clause_end = selected_location[0] if selected_location and with_match.start() < selected_location[0] else len(text)
+        if clause_end < with_match.end():
+            continue
+        candidate = text[with_match.end() : clause_end]
+        if looks_like_org_list(candidate):
+            companies = candidate.strip(" \t\r\n,;:.!?")
+            company_span = (with_match.start(), clause_end)
+            break
+
+    if selected_location:
+        city_start, city_end, city = selected_location
+        spans = [(city_start, city_end)]
+        if company_span:
+            spans.append(company_span)
+        theme_text = remove_spans(text, spans)
+        suffix_end = company_span[0] if company_span and company_span[0] > city_end else len(text)
+        after_city = text[city_end:suffix_end].strip()
+        theme_connector = re.match(r"(?:for|about|on)\s+(?P<theme>.+?)\s*[.!?]*$", after_city, re.IGNORECASE)
+        if theme_connector:
+            theme_text = theme_connector.group("theme")
+        return finish(city, theme_text, companies)
+
+    core = remove_spans(text, [company_span] if company_span else [])
+    comma_parts = [part.strip() for part in core.split(",")]
+    prefix_text = comma_parts[0] if len(comma_parts) > 1 else core
     city_prefix_candidates = {
         *CITY_SUGGESTIONS,
         "seattle",
         *(alias.replace("-", " ") for alias in LUMA_CITY_ALIASES),
         *(alias.replace("-", " ") for family in CITY_MATCH_FAMILIES for alias in family),
     }
-    comma_parts = [part.strip() for part in text.split(",")]
-    if companies:
-        prefix_text = core
-        prefix_companies = companies
-    else:
-        prefix_text = comma_parts[0] if len(comma_parts) > 1 else core
-        prefix_companies = ", ".join(comma_parts[1:]) if len(comma_parts) > 1 else ""
-    for city_name in sorted(city_prefix_candidates, key=len, reverse=True):
-        match = re.match(rf"^{re.escape(city_name)}(?=\s|$)", prefix_text, re.IGNORECASE)
+    for city_name in sorted(city_prefix_candidates, key=lambda name: (-len(name), name)):
+        normalized_city = re.sub(r"[-_]+", " ", city_name)
+        city_pattern = r"\s+".join(re.escape(word) for word in normalized_city.split())
+        match = re.match(rf"^\s*(?P<city>{city_pattern})(?=$|[\s,.;!?])", prefix_text, re.IGNORECASE)
         if not match:
             continue
-        theme_text = prefix_text[match.end() :].strip(" ,;:-")
+        theme_text = prefix_text[match.end("city") :].strip(" ,;:-")
+        if not companies and len(comma_parts) > 1:
+            comma_companies = ", ".join(comma_parts[1:])
+            if looks_like_org_list(comma_companies):
+                companies = comma_companies
         if theme_text:
-            return finish(city_name.title(), theme_text, prefix_companies)
-
+            return finish(match.group("city"), theme_text, companies)
+        if companies:
+            return finish(match.group("city"), core[match.end("city") :], companies)
     if companies:
         return finish("Vancouver", core, companies)
     return {"city": "Vancouver", "theme": text or "AI agents hackathon", "companies": ""}
