@@ -199,6 +199,7 @@ function renderPartners(partners = []) {
       <h4>${escapeHtml(partner.name)}</h4><p class="partner-type">${escapeHtml(partner.type || "Potential collaborator")}</p>
       ${(partner.evidence || []).length ? `<div class="partner-evidence">${partner.evidence.map((item) => `<span>↳ ${escapeHtml(item)}</span>`).join("")}</div>` : ""}
       <p class="partner-angle">${escapeHtml(partner.angle || "")}</p>
+      ${partner.url ? externalLink(partner.url, "Website ↗", "text-link") : ""}
       ${partner.x_url ? externalLink(partner.x_url, "View on X ↗", "text-link") : ""}
     </article>`).join("")
     : emptyState("No partner graph nodes yet.");
@@ -380,6 +381,15 @@ form.addEventListener("submit", async (event) => {
     runButton.classList.remove("is-loading");
     runButton.querySelector("span:first-child").textContent = "Build my event plan";
   }
+});
+
+document.querySelectorAll(".example-chip").forEach((button) => {
+  button.addEventListener("click", () => {
+    form.elements.namedItem("city").value = "Vancouver";
+    form.elements.namedItem("theme").value = button.dataset.theme;
+    form.elements.namedItem("companies").value = button.dataset.companies;
+    form.elements.namedItem("attendees").value = button.dataset.attendees;
+  });
 });
 
 document.querySelector("#approval-list").addEventListener("click", async (event) => {

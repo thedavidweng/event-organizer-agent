@@ -5,3 +5,7 @@ __pycache__/
 venv/
 event-organizer-agent-data/
 data/
+.DS_Store
+*.mp4
+!public/
+!public/*.mp4

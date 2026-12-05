@@ -37,9 +37,32 @@
               <span class="sparkle" aria-hidden="true">✳</span>
             </div>
             <form id="brief-form">
-              <p class="brief-example-label">Example brief — edit anything</p>
+              <p class="brief-example-label">Choose a Vancouver example or edit anything</p>
+              <div class="example-chips" role="group" aria-label="Vancouver event examples">
+                <button class="example-chip" type="button" data-theme="AI agents hackathon" data-companies="Cognition, Devin" data-attendees="120">
+                  <strong>AI agents hackathon</strong><span>Cognition, Devin · 120</span>
+                </button>
+                <button class="example-chip" type="button" data-theme="Climate tech founder mixer" data-companies="Spring Activator" data-attendees="80">
+                  <strong>Climate tech founder mixer</strong><span>Spring Activator · 80</span>
+                </button>
+                <button class="example-chip" type="button" data-theme="Open-source AI developer workshop" data-companies="Hugging Face" data-attendees="60">
+                  <strong>Open-source AI developer workshop</strong><span>Hugging Face · 60</span>
+                </button>
+              </div>
               <label for="city">City <span>Where should it happen?</span></label>
-              <input id="city" name="city" value="Vancouver" autocomplete="address-level2">
+              <input id="city" name="city" value="Vancouver" autocomplete="address-level2" list="city-suggestions">
+              <datalist id="city-suggestions">
+                <option value="Vancouver">
+                <option value="San Francisco">
+                <option value="Seattle">
+                <option value="New York">
+                <option value="Toronto">
+                <option value="London">
+                <option value="Berlin">
+                <option value="Los Angeles">
+                <option value="Austin">
+                <option value="Boston">
+              </datalist>
 
               <label for="theme">Theme <span>What brings people together?</span></label>
               <input id="theme" name="theme" value="AI agents hackathon">

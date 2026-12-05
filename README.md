@@ -1,82 +1,115 @@
 # Event Organizer Agent
 
-Turn a city, a theme, and a few desired collaborators into an evidence-backed event plan. The agent researches comparable events, learns from partner calendars, ranks venue leads, maps hosts and ecosystem partners, gathers web and X resources, then prepares an operating runbook and outreach drafts.
+Turn a city, event theme, and potential partners into a researched plan with local venues, comparable events, and outreach drafts that stay under human control.
 
-**The human stays in control:** partner outreach is never sent automatically, and the app never books venues. Approval changes a draft to “approved — ready to send” and writes an audit entry; a person still has to send it outside this app. A verified Keiki turn may send its plan link to the organizer.
+[![Live app](https://img.shields.io/badge/Live-app-2f684d)](https://event-organizer-agent.vercel.app)
+[![Demo video](https://img.shields.io/badge/Demo-video-76553c)](https://event-organizer-agent.vercel.app/demo.mp4)
 
-## Why it matters
+![Vancouver event plan](docs/screenshot.png)
 
-Organizers often start from a blank page and scattered tabs. This app turns public event history and local research into a practical starting point for a community or startup event, while making confidence and source failures visible. Its local event graph connects past formats, venues, calendars, hosts, and potential collaborators.
+The demo video walks through a San Francisco example; the product is tuned for Vancouver.
+
+## What it does
+
+1. **Describe the event.** Enter a city, theme, partner companies, and attendee estimate, or send a brief through the Keiki/Eve messaging integration.
+2. **Research the local context.** Find comparable Luma events, public partner calendars, venues, hosts, and web or X resources.
+3. **Build an actionable plan.** Rank evidence-backed venue leads, map partners, draft outreach, and create a runbook and source-health report.
+4. **Review before action.** Edit, approve, or reject each draft. Approval means ready for a person to send; it does not send outreach or book a venue.
+
+## Why Vancouver-first
+
+Vancouver has curated venue starting points sized for different events, a short list of local ecosystem partners, and practical transit and rainy-season guidance. Curated capacity ranges are estimates and must be checked with each venue. Discovery uses Luma's `vancouver` city calendar. Other cities use the same research and planning pipeline, with locally discovered evidence and without Vancouver-specific curated recommendations.
 
 ## Architecture
 
-- **Starlette API** in `app.py` handles planning, plan retrieval, approval decisions, and the Keiki/Eve message webhook.
-- **Luma connector** looks up public city discovery events, enriches event details, resolves requested partner calendars, and reads their past entries.
-- **Web and X connectors** search DuckDuckGo HTML by default; when `X_BEARER_TOKEN` is configured, the X API recent-search endpoint is used instead.
-- **Planning layer** scores comparable events, deduplicates partner-calendar evidence, ranks venues, builds a partner graph, and drafts outreach, a runbook, and a failure playbook.
-- **Static showroom UI** in `static/` is plain HTML, CSS, and JavaScript with no build step.
-- **Plan storage** writes each plan and its audit log to private Vercel Blob at `plans/<id>.json` when `BLOB_READ_WRITE_TOKEN` is configured. The app also keeps an atomic local `plans.json` copy under `EVENT_AGENT_DATA` (default: `../event-organizer-agent-data/`) and reads it before falling back to Blob. Without a Blob token, plans use the local file only.
-- **Research cache** uses `../event-organizer-agent-data/cache/` by default. Set `EVENT_AGENT_DATA` to change the local plan and cache directory.
+```mermaid
+flowchart LR
+    A[Event brief or iMessage] --> B[Starlette POST /api/plan]
+    B --> C[Luma, web, and X connectors]
+    C --> D{Source response}
+    D -->|Live| E[Research evidence]
+    D -->|Unavailable| F[Cache and public fallbacks]
+    F --> G[Source health and failure notes]
+    E --> H[Planner and ranking]
+    G --> H
+    H --> I[(Vercel Blob plan and audit record)]
+    I --> J[Plan page]
+    I --> K[Approval queue]
+    K --> L[Human decision]
+    L --> I
+```
 
-## Known limitation
+### Research fallback and source health
 
-On Vercel, `/tmp` is instance-local. If `BLOB_READ_WRITE_TOKEN` is not configured, or a Blob write fails, the current instance can continue using its local plan copy, but a later instance cannot recover an update that never reached Blob. Configure the token for production and preview to make plan and audit history durable across instance recycling.
+The connectors try live sources first, then cached responses and public-page fallbacks where available. Luma discovery can fall back from its JSON endpoint to embedded city-page data; web search can replay an exact cached query; X uses the recent-search API when `X_BEARER_TOKEN` is configured and otherwise presents web results as exploratory leads. If a source has no usable response, the plan remains available and reports the failure rather than inventing evidence. Source-health indicators distinguish live, cached, fallback, and failed results.
 
-## Fallback ladder
+### Human-in-the-loop safety
 
-1. **Luma city discovery:** keyless discovery API, then the public city page's embedded event data. Each successful JSON response is cached.
-2. **Luma event details and partner calendars:** use the public URL/calendar endpoints; cached JSON is replayed when a request fails. Partner event history is merged with city events by event ID.
-3. **Web research:** DuckDuckGo HTML results, then the disk cache for that exact query.
-4. **X research:** use the X recent-search API when a bearer token is configured. If it is unavailable or no token is configured, show `site:x.com` web results as **exploratory** leads. Known Luma host accounts are listed separately.
-5. **No usable source:** keep the plan structure, surface failed health chips and the failure playbook, and avoid inventing evidence. Curated venue suggestions are labeled as starting points, not verified availability.
+Partner and venue outreach is drafted, not sent. A person can edit, approve, or reject each item; approval marks it ready for a person to send. The app does not book venues. Capacity, price, availability, contacts, and exploratory social results should be verified before action. Each decision is recorded in the plan audit log.
 
-`source_health` reports `live`, `cache`, `fallback`, or `failed` for Luma city, Luma detail, partner calendars, web, and X. Individual steps and fallback rungs are also visible in the agent trace.
+## API
 
-## Human approval and safety boundaries
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/plan` | Create a plan from a city, theme, company list, and attendee estimate. |
+| `GET /api/plan/{id}` | Retrieve plan data without edit-token fields. |
+| `POST /api/decision` | Edit, approve, or reject a draft using its edit token. |
+| `POST /api/message` | Accept a verified Keiki turn or local text brief and return a plan link. |
+| `GET /plan/{id}` | Open the plan, research trace, and approval queue in the web UI. |
 
-- Partner, venue, and speaker outreach begins as a draft in the pending queue.
-- A human can approve, edit, or reject each outreach draft. An approval means **ready for a person to send**; the app never sends partner outreach or books venues.
-- Every decision is appended to the plan's audit log, and the decision API rejects a `sent` status. A verified Keiki turn may send only its planning reply to the originating conversation.
-- Capacity, price, availability, identities, and X leads must be verified before organizers make commitments.
+## iMessage integration
+
+Keiki delivers verified message turns to `POST /api/message`. For iMessage, the separate [Eve adapter](https://github.com/thedavidweng/event-organizer-eve-adapter) connects Eve to Keiki. A verified turn may receive a concise reply with its plan link; the organizer still reviews outreach and venue choices in the app.
+
+## Storage
+
+With `BLOB_READ_WRITE_TOKEN` configured, plans and audit updates are written to private Vercel Blob at `plans/<id>.json`. Reads check Blob first and compare revisions with the local copy; the highest revision is returned, and a Blob result refreshes the local copy. The local file is a fallback when Blob misses or fails, and it preserves a newer revision if a Blob write did not succeed. Without a Blob token, local file storage is used. Set `EVENT_AGENT_DATA` to change the local plans and research-cache directory.
 
 ## Run locally
 
-Python 3.10 or newer is recommended.
+Python 3.11 is used in CI. Install the dependencies and start the app:
 
 ```bash
 python3 -m pip install -r requirements.txt
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-Open <http://localhost:8000>. Submit a city, theme, collaborators, and attendee estimate to build a plan. The app needs outbound network access for live public-source research; cached responses and curated venue hints allow it to degrade safely.
+Open <http://localhost:8000>. Live research requires outbound network access; cached data and curated venue hints allow the planner to degrade safely.
 
-### Optional environment variables
+### Environment variables
 
-- `X_BEARER_TOKEN`: enables live X API recent search. Without it, X resources are exploratory web-search results.
-- `EVENT_AGENT_DATA`: override the persistent data/cache directory.
-- `BLOB_READ_WRITE_TOKEN`: enables private Vercel Blob storage for durable plan and audit records.
-- `KEIKI_API_KEY`: Keiki developer API key with `messaging:write` scope and access to the connected line, used only for replies to verified inbound turns.
-
-### Keiki/Eve message webhook
-
-`POST /api/message` accepts signed Keiki `keiki.turn` requests, verifies the Ed25519 signature against Keiki's published key set, creates a plan from the inbound text, and sends a concise reply to that turn's conversation with an idempotency key. It then completes the Keiki turn. Register the production endpoint as `https://<your-vercel-domain>/api/message`.
-
-For local use, the route also accepts free text in the form `city / theme / companies` and returns a short reply plus its plan link without sending a message:
-
-```json
-{
-  "text": "Vancouver / AI agents hackathon / Cognition, Devin"
-}
-```
-
-The response includes `reply`, `plan_id`, and `plan_url`.
+| Variable | Use |
+| --- | --- |
+| `BLOB_READ_WRITE_TOKEN` | Optional locally; enables durable private plan and audit storage on Vercel. |
+| `X_BEARER_TOKEN` | Optional; enables live X recent search instead of exploratory web results. |
+| `KEIKI_API_KEY` | Optional; enables replies to verified Keiki turns. |
+| `EVENT_AGENT_DATA` | Optional; overrides the local plans and research-cache directory. |
 
 ## Tests
 
-The tests use `unittest` and stub all external network calls, including Blob persistence:
+The unittest suite mocks external services and storage:
 
 ```bash
-python3 -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
 ```
 
-They cover cached API replay, offline plan assembly with partner-calendar history, approval/audit behavior including the no-send guard, and Keiki signature-gating and idempotent reply behavior.
+GitHub Actions runs the same suite on pushes and pull requests.
+
+## Deploy on Vercel
+
+Connect the repository to Vercel and configure the environment variables above for the environments you use. Blob persistence requires `BLOB_READ_WRITE_TOKEN`; messaging replies require `KEIKI_API_KEY`; live X API research requires `X_BEARER_TOKEN`. Static files in `public/` are served by Vercel, including the demo video at `/demo.mp4`. `vercel.json` routes application requests to the Starlette entry point.
+
+## Project structure
+
+```text
+app.py                    Starlette routes, connectors, planner, and storage
+api/index.py              Vercel serverless entry point
+static/                   HTML, CSS, JavaScript, and sample plan
+public/                   Vercel static assets, including demo.mp4
+seed_cache/               Seed research responses for serverless instances
+tests/                    unittest coverage
+docs/screenshot.png       Vancouver plan screenshot
+.github/workflows/tests.yml
+                          CI test workflow
+vercel.json               Vercel routing configuration
+```
