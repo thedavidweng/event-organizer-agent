@@ -114,6 +114,35 @@ class AppTests(unittest.TestCase):
             self.assertTrue(app.verify_keiki_signature(raw_body, header, turn_token))
             self.assertFalse(app.verify_keiki_signature(raw_body + b" ", header, turn_token))
 
+    def test_plan_rate_limit_covers_plan_and_plain_message_routes_by_forwarded_ip(self):
+        plan_payload = {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition", "attendees": 120}
+        plan = {"id": "plan-1", "input": plan_payload}
+
+        class PlanRequest:
+            headers = {"X-Forwarded-For": "203.0.113.5, 10.0.0.2"}
+            client = SimpleNamespace(host="192.0.2.1")
+
+            async def json(self):
+                return plan_payload
+
+        class MessageRequest:
+            headers = {"X-Forwarded-For": "203.0.113.5, 192.0.2.3"}
+            client = SimpleNamespace(host="192.0.2.2")
+
+            async def body(self):
+                return b'{"text":"Vancouver / AI agents / Cognition"}'
+
+        with patch.object(app, "_PLAN_REQUESTS_BY_IP", {}):
+            with patch("app.create_plan", return_value=plan) as create_plan:
+                for _ in range(app.PLAN_RATE_LIMIT):
+                    response = asyncio.run(app.api_plan(PlanRequest()))
+                    self.assertEqual(response.status_code, 200)
+                limited = asyncio.run(app.api_message(MessageRequest()))
+
+        self.assertEqual(limited.status_code, 429)
+        self.assertIn("wait a few minutes", json.loads(limited.body)["error"])
+        self.assertEqual(create_plan.call_count, app.PLAN_RATE_LIMIT)
+
     def test_api_json_replays_cached_success_after_request_failure(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(app, "CACHE_DIR", Path(temp_dir)):

@@ -37,6 +37,9 @@ _SEED_CACHE_COPIED = False
 
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 EventOrganizerAgent/1.0"
 REQUEST_TIMEOUT = 8
+PLAN_RATE_LIMIT = 8
+PLAN_RATE_WINDOW_SECONDS = 600
+_PLAN_REQUESTS_BY_IP: dict[str, list[float]] = {}
 
 CURATED_VENUES = {
     "vancouver": [
@@ -229,6 +232,29 @@ def http_get(url: str, **kwargs: Any) -> requests.Response:
     headers.setdefault("User-Agent", USER_AGENT)
     headers.setdefault("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
     return requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT, **kwargs)
+
+
+def allow_plan_request(request) -> bool:
+    forwarded_for = request.headers.get("X-Forwarded-For", "")
+    client_ip = forwarded_for.split(",", 1)[0].strip() if forwarded_for.strip() else ""
+    if not client_ip:
+        client_ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    cutoff = now - PLAN_RATE_WINDOW_SECONDS
+    timestamps = _PLAN_REQUESTS_BY_IP.setdefault(client_ip, [])
+    while timestamps and timestamps[0] <= cutoff:
+        timestamps.pop(0)
+    if len(timestamps) >= PLAN_RATE_LIMIT:
+        return False
+    timestamps.append(now)
+    return True
+
+
+def rate_limit_response() -> JSONResponse:
+    return JSONResponse(
+        {"error": "You’ve reached the plan limit. Please wait a few minutes before trying again."},
+        status_code=429,
+    )
 
 
 def decode_duckduckgo_link(href: str) -> str:
@@ -1028,6 +1054,8 @@ async def api_plan(request):
         payload = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    if not allow_plan_request(request):
+        return rate_limit_response()
     try:
         plan = create_plan(payload)
         return JSONResponse(plan)
@@ -1290,6 +1318,8 @@ async def api_message(request):
     text = payload.get("text", "")
     if not isinstance(text, str) or not text.strip():
         return JSONResponse({"error": "text is required"}, status_code=400)
+    if not allow_plan_request(request):
+        return rate_limit_response()
     plan = create_plan(parse_message_brief(text))
     plan_url = str(request.url_for("get_plan", plan_id=plan["id"]))
     return JSONResponse(
