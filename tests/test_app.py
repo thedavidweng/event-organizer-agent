@@ -429,9 +429,9 @@ class AppTests(unittest.TestCase):
                         {
                             "plan_id": plan["id"],
                             "item_id": plan["approvals"][0]["id"],
-                        "decision": "sent",
+                            "decision": "sent",
+                        }
                     }
-                )
                 )
             )
             self.assertEqual(rejected_sent.status_code, 400)
