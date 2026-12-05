@@ -39,22 +39,22 @@
             <form id="brief-form">
               <p class="brief-example-label">Example brief — edit anything</p>
               <label for="city">City <span>Where should it happen?</span></label>
-              <input id="city" name="city" value="Vancouver" autocomplete="address-level2" required>
+              <input id="city" name="city" value="Vancouver" autocomplete="address-level2">
 
               <label for="theme">Theme <span>What brings people together?</span></label>
-              <input id="theme" name="theme" value="AI agents hackathon" required>
+              <input id="theme" name="theme" value="AI agents hackathon">
 
               <label for="companies">Partners <span>Separate names with commas</span></label>
               <input id="companies" name="companies" value="Cognition, Devin" placeholder="Cognition, Devin">
 
               <label for="attendees">Expected attendees <span>Approximate is fine</span></label>
-              <input id="attendees" name="attendees" type="number" min="20" max="1000" value="120" required>
+              <input id="attendees" name="attendees" type="number" min="20" max="1000" value="120">
 
               <button class="primary-button" id="run-button" type="submit">
                 <span>Build my event plan</span><span aria-hidden="true">↗</span>
               </button>
               <button class="sample-plan-link" id="sample-plan-button" type="button">Load sample plan</button>
-              <p class="form-footnote">No partner outreach is sent automatically. Approved drafts are marked ready for a person to send.</p>
+              <p class="form-footnote">Blank fields use disclosed defaults. No partner outreach is sent automatically; approved drafts are marked ready for a person to send.</p>
             </form>
           </aside>
         </section>
@@ -76,6 +76,7 @@
           </div>
           <p id="restore-note" class="restore-note hidden">Restored from this device.</p>
           <p id="sample-note" class="sample-note hidden">Sample from a saved run.</p>
+          <div id="warning-list" class="warning-list hidden"></div>
 
           <nav class="plan-jump-nav" aria-label="Plan sections">
             <a href="#concept-section">Concept</a>
@@ -101,6 +102,13 @@
               <span class="muted small">A fallback is a signal, not a silent substitution.</span>
             </div>
             <div id="health-list" class="health-list"></div>
+            <div class="health-legend" aria-label="Source status definitions">
+              <span><b>Live</b> fetched now</span>
+              <span><b>Cache</b> replayed from an earlier identical response</span>
+              <span><b>Fallback</b> lower-confidence substitute evidence</span>
+              <span><b>Skipped</b> not applicable to this brief</span>
+              <span><b>Failed</b> unavailable; not silently replaced</span>
+            </div>
           </section>
 
           <details id="trace-details" class="panel trace-panel plan-section" open>

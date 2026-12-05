@@ -100,6 +100,12 @@ a { color: inherit; }
 .small { font-size: 10px; }
 .muted { color: var(--muted); }
 .health-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.health-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: #737c73; font-size: 10px; line-height: 1.45; }
+.health-legend b { margin-right: 4px; color: #4f5b51; font: 9px "DM Mono", monospace; text-transform: uppercase; }
+.warning-list { display: grid; gap: 8px; margin: 0 0 18px; }
+.warning-item { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px; border: 1px solid #e2c985; border-radius: 6px; background: #fff8e8; color: #67501e; font-size: 11px; line-height: 1.45; }
+.warning-item span { flex: 0 0 auto; font: 700 10px "DM Mono", monospace; }
+
 .health-chip { display: inline-flex; gap: 7px; align-items: center; padding: 7px 10px; border: 1px solid #dfe6dc; border-radius: 5px; background: #f9fbf7; color: #48544a; font-size: 10px; }
 .health-chip b { margin-left: 4px; font: 10px "DM Mono", monospace; text-transform: uppercase; }
 .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: #4a9c66; }

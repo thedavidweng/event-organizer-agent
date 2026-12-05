@@ -1,10 +1,12 @@
 import base64
+import difflib
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -35,6 +37,7 @@ CACHE_DIR = DATA_DIR / "cache"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SEED_CACHE_DIR = BASE_DIR / "seed_cache"
 _SEED_CACHE_COPIED = False
+PLANS_LOCK = threading.Lock()
 
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 EventOrganizerAgent/1.0"
 REQUEST_TIMEOUT = 8
@@ -131,6 +134,14 @@ CURATED_VENUES = {
 }
 
 
+CITY_SUGGESTIONS = sorted(set(CURATED_VENUES) | {"toronto", "london", "berlin", "los angeles", "austin", "boston"})
+
+
+def suggest_city(city: str) -> str:
+    matches = difflib.get_close_matches(city.strip().lower(), CITY_SUGGESTIONS, n=1, cutoff=0.78)
+    return matches[0].title() if matches else ""
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -151,9 +162,10 @@ def write_plans(plans: dict[str, Any]) -> None:
 
 
 def save_plan(plan: dict[str, Any]) -> None:
-    plans = read_plans()
-    plans[plan["id"]] = plan
-    write_plans(plans)
+    with PLANS_LOCK:
+        plans = read_plans()
+        plans[plan["id"]] = plan
+        write_plans(plans)
 
 
 def seed_cache_if_needed() -> None:
@@ -922,6 +934,7 @@ def make_outreach(
     venues: list[dict[str, Any]],
     partners: list[dict[str, Any]],
     has_local_evidence: bool = False,
+    unverified_companies: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     venue = venues[0]["name"] if venues else ""
     partner = partners[0]["name"] if partners else (companies[0] if companies else "your team")
@@ -931,6 +944,14 @@ def make_outreach(
         f"Local comparable events suggest a possible fit with {company_line}."
         if has_local_evidence
         else f"We're exploring whether {company_line} may be a fit for this event."
+    )
+    unverified_companies = unverified_companies or set()
+    partner_unverified = dedupe_key(partner) in {dedupe_key(company) for company in unverified_companies}
+    partner_title = f"Verify and ask {partner} to co-host or sponsor" if partner_unverified else f"Ask {partner} to co-host or sponsor"
+    partner_body = (
+        f"Hi {partner} team — I'm organizing {article} {theme} event in {city} for roughly {attendees} builders and operators. I couldn't verify your public event footprint from the references I have, so I wanted to check whether you're the right team before assuming a fit. Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs?"
+        if partner_unverified
+        else f"Hi {partner} team — I'm organizing {article} {theme} event in {city} for roughly {attendees} builders and operators. {partner_evidence} Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs? I can share the one-page brief and draft run of show."
     )
     venue_title = f"Check availability at {venue}" if venue else f"Ask about venue options in {city}"
     venue_body = (
@@ -942,10 +963,10 @@ def make_outreach(
         {
             "id": "partner-outreach",
             "kind": "Partner outreach",
-            "title": f"Ask {partner} to co-host or sponsor",
+            "title": partner_title,
             "status": "pending",
             "why": "Partnerships affect money, distribution and speakers, so the agent prepares outreach for human review.",
-            "body": f"Hi {partner} team — I'm organizing {article} {theme} event in {city} for roughly {attendees} builders and operators. {partner_evidence} Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs? I can share the one-page brief and draft run of show.",
+            "body": partner_body,
         },
         {
             "id": "venue-inquiry",
@@ -1018,14 +1039,26 @@ def build_runbook(theme: str, city: str, attendees: int) -> list[dict[str, str]]
 
 def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
     started = time.time()
-    city = compact(payload.get("city"), 80) or "Vancouver"
-    theme = compact(payload.get("theme"), 140) or "AI agent builder showcase"
+    warnings: list[str] = []
+    raw_city = compact(payload.get("city"), 80)
+    raw_theme = compact(payload.get("theme"), 140)
+    city = raw_city or "Vancouver"
+    theme = raw_theme or "AI agents hackathon"
+    if not raw_city:
+        warnings.append("No city was supplied; using Vancouver as the default so the plan can still be reviewed.")
+    if not raw_theme:
+        warnings.append("No theme was supplied; using “AI agents hackathon” as the default.")
     companies_raw = payload.get("companies") or ""
     companies = [compact(x, 60) for x in re.split(r"[,;\n]+", companies_raw) if x.strip()][:5]
+    raw_attendees = payload.get("attendees")
     try:
-        attendees = max(20, min(1000, int(payload.get("attendees") or 120)))
+        attendees = max(20, min(1000, int(raw_attendees or 120)))
+        if raw_attendees not in (None, "") and int(raw_attendees) != attendees:
+            warnings.append(f"Expected attendees was adjusted to the supported range of 20–1000 (using {attendees}).")
     except Exception:
         attendees = 120
+        if raw_attendees not in (None, ""):
+            warnings.append("Expected attendees was not a number; using 120.")
     trace: list[dict[str, Any]] = []
 
     def log(step: str, detail: str, status: str = "done") -> None:
@@ -1049,6 +1082,14 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
             "fallback" if luma.get("state") != "failed" else "failed",
         )
 
+    city_unverified = not city_events and luma.get("state") == "failed"
+    if city_unverified:
+        suggestion = suggest_city(city)
+        warning = f"No public Luma city page was found or reachable for “{city}”; do not treat the venue shortlist as local evidence yet."
+        if suggestion and suggestion.lower() != city.lower():
+            warning += f" Did you mean {suggestion}?"
+        warnings.append(warning)
+
     enriched_city_events, detail_errors = enrich_event_records(city_events)
     detail_states = [event.get("detail_state") for event in enriched_city_events if event.get("detail_state")]
     luma_detail_state = combined_source_state(detail_states, any(event.get("detail_state") in {"live", "cache"} for event in enriched_city_events))
@@ -1063,6 +1104,8 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
     partner_states: list[str] = []
     partner_errors: list[str] = []
     partner_calendar_lookup_states: dict[str, str] = {}
+    resolved_companies: set[str] = set()
+    unverified_companies: set[str] = set()
     for company in companies:
         calendar, calendar_errors = fetch_company_calendar(company)
         calendar_not_found = not calendar and (
@@ -1083,6 +1126,10 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
         partner_calendar_lookup_states[dedupe_key(company)] = (
             "missing" if not calendar else calendar_state
         )
+        if calendar:
+            resolved_companies.add(company)
+        else:
+            unverified_companies.add(company)
         log(
             f"Resolve {company} Luma calendar",
             f"Resolved {calendar.get('name') or calendar.get('title') or calendar.get('api_id')}" if calendar else "No matching public Luma calendar found",
@@ -1170,7 +1217,16 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
             partner.get("type") == "Requested collaborator"
             and partner_calendar_lookup_states.get(dedupe_key(partner.get("name", ""))) in {"failed", "missing"}
         ):
-            partner["confidence"] = "low"
+            partner["type"] = "Requested collaborator · unverified"
+            partner["evidence"] = ["Named by organizer; no matching public Luma calendar or event history was found"]
+            partner["angle"] = "Verify the organization and the correct contact before treating it as a co-host or sponsor"
+            partner["confidence"] = "unverified"
+    if unverified_companies:
+        warnings.append(
+            "No public Luma footprint was found for "
+            + ", ".join(sorted(unverified_companies))
+            + "; treat those collaborators as unverified leads, not confirmed partners."
+        )
     partner_status = (
         "done"
         if any(partner.get("type") != "Requested collaborator" for partner in partners)
@@ -1205,19 +1261,46 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
         "web": web_state,
         "x": x_state,
     }
+    degraded_sources = [name.replace("_", " ") for name, state in source_health.items() if state in {"fallback", "failed"}]
+    if degraded_sources:
+        warnings.append(
+            "Research is degraded for "
+            + ", ".join(degraded_sources)
+            + "; cached or fallback leads are labelled and must be verified before commitments."
+        )
     errors = list(luma.get("errors", [])) + detail_errors + partner_errors + web_errors + x_errors
     local_events = [event for event in parsed_events if event_matches_city(event, city)]
-    approvals = make_outreach(city, theme, companies, attendees, venues, partners, has_local_evidence=bool(local_events))
+    approvals = make_outreach(city, theme, companies, attendees, venues, partners, has_local_evidence=bool(local_events), unverified_companies=unverified_companies)
     best_event = local_events[0] if local_events else None
     best_venue = venues[0] if venues else None
-    company_sentence = ", ".join(companies) if companies else "local ecosystem partners"
-    concept = (
-        f"A {attendees}-person {theme} gathering in {city}, co-created with {company_sentence}, grounded in comparable local event formats."
+    verified_list = [company for company in companies if company in resolved_companies]
+    unverified_list = [company for company in companies if company in unverified_companies]
+    if not companies:
+        collaborator_phrase = "with local ecosystem partners still to be identified"
+    elif unverified_list and not verified_list:
+        collaborator_phrase = f"with requested collaborator {', '.join(unverified_list)} still unverified"
+    elif unverified_list:
+        collaborator_phrase = (
+            f"co-created with verified collaborator {', '.join(verified_list)}, "
+            f"while {', '.join(unverified_list)} remains unverified"
+        )
+    else:
+        collaborator_phrase = f"co-created with {', '.join(verified_list)}"
+    evidence_phrase = (
+        "grounded in comparable local event formats"
         if local_events
-        else f"A {attendees}-person {theme} gathering in {city}, co-created with {company_sentence}, developed from the brief because no local comparable events were found in this run."
+        else "developed from the brief because no local comparable events were found in this run"
     )
+    concept = f"A {attendees}-person {theme} gathering in {city}, {collaborator_phrase}, {evidence_phrase}."
+    if city_unverified:
+        concept += f" “{city}” could not be verified as a public Luma city, so the location evidence needs manual confirmation."
     if best_event:
         concept += f" Closest observed comparable: {best_event['name']}."
+    recommended_next_step = (
+        "Verify the city spelling or paste a known Luma city/event link before approving any outreach."
+        if city_unverified
+        else "Approve the venue inquiry and partner outreach drafts, then hold a date before publishing the Luma page."
+    )
     plan = {
         "id": uuid.uuid4().hex[:10],
         "edit_token": secrets.token_urlsafe(16),
@@ -1225,11 +1308,12 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
         "input": {"city": city, "theme": theme, "companies": companies, "attendees": attendees},
         "summary": {
             "concept": concept,
-            "recommended_next_step": "Approve the venue inquiry and partner outreach drafts, then hold a date before publishing the Luma page.",
+            "recommended_next_step": recommended_next_step,
             "best_venue": best_venue,
             "best_comparable": best_event,
-            "confidence": "medium" if parsed_events or resources else "low",
+            "confidence": "low" if city_unverified else "medium" if parsed_events or resources else "low",
         },
+        "warnings": warnings,
         "events": select_comparable_events(parsed_events, companies, city=city),
         "partner_format_history": select_partner_format_history(parsed_events, companies, city),
         "luma_rungs": luma.get("rungs", []),
@@ -1300,52 +1384,53 @@ async def api_decision(request):
     decision = payload.get("decision")
     if decision not in {"approved", "rejected", "edited"}:
         return JSONResponse({"error": "Decision must be approved, rejected or edited"}, status_code=400)
-    plans = read_plans()
-    plan = plans.get(plan_id)
-    if not plan:
-        return JSONResponse({"error": "Plan not found"}, status_code=404)
-    edit_token = payload.get("edit_token") or request.headers.get("X-Edit-Token")
-    if not edit_token:
-        return JSONResponse({"error": "Open this plan from the organizer's device to approve changes"}, status_code=401)
-    if not plan.get("edit_token") or not secrets.compare_digest(str(edit_token), str(plan["edit_token"])):
-        return JSONResponse({"error": "This plan's edit token is not valid"}, status_code=403)
-    found = None
-    for item in plan.get("approvals", []):
-        if item.get("id") == item_id:
-            found = item
-            break
-    if not found:
-        return JSONResponse({"error": "Approval item not found"}, status_code=404)
-    body = payload.get("body")
-    body_changed = isinstance(body, str) and body != found.get("body", "")
-    if decision in {"approved", "edited"} and isinstance(body, str):
-        found["body"] = compact(body, 1800)
-    if decision == "approved":
-        found["status"] = "approved — ready to send"
-        found["decision"] = "approved"
-    else:
-        found["status"] = decision
-        found["decision"] = decision
-    found["decided_at"] = utc_now()
-    audit_entry = {
-        "at": found["decided_at"],
-        "action": decision,
-        "item_id": item_id,
-        "title": found.get("title", ""),
-        "note": (
-            "Approved edited draft for a human to send; no outreach was sent."
-            if decision == "approved" and body_changed
-            else "Approved for a human to send; no outreach was sent."
-            if decision == "approved"
-            else "Draft edit saved; no outreach was sent."
-            if decision == "edited"
-            else "Draft rejected; no outreach was sent."
-        ),
-    }
-    if decision in {"approved", "edited"}:
-        audit_entry["body"] = found.get("body", "")
-    plan.setdefault("audit", []).append(audit_entry)
-    write_plans(plans)
+    with PLANS_LOCK:
+        plans = read_plans()
+        plan = plans.get(plan_id)
+        if not plan:
+            return JSONResponse({"error": "Plan not found"}, status_code=404)
+        edit_token = payload.get("edit_token") or request.headers.get("X-Edit-Token")
+        if not edit_token:
+            return JSONResponse({"error": "Open this plan from the organizer's device to approve changes"}, status_code=401)
+        if not plan.get("edit_token") or not secrets.compare_digest(str(edit_token), str(plan["edit_token"])):
+            return JSONResponse({"error": "This plan's edit token is not valid"}, status_code=403)
+        found = None
+        for item in plan.get("approvals", []):
+            if item.get("id") == item_id:
+                found = item
+                break
+        if not found:
+            return JSONResponse({"error": "Approval item not found"}, status_code=404)
+        body = payload.get("body")
+        body_changed = isinstance(body, str) and body != found.get("body", "")
+        if decision in {"approved", "edited"} and isinstance(body, str):
+            found["body"] = compact(body, 1800)
+        if decision == "approved":
+            found["status"] = "approved — ready to send"
+            found["decision"] = "approved"
+        else:
+            found["status"] = decision
+            found["decision"] = decision
+        found["decided_at"] = utc_now()
+        audit_entry = {
+            "at": found["decided_at"],
+            "action": decision,
+            "item_id": item_id,
+            "title": found.get("title", ""),
+            "note": (
+                "Approved edited draft for a human to send; no outreach was sent."
+                if decision == "approved" and body_changed
+                else "Approved for a human to send; no outreach was sent."
+                if decision == "approved"
+                else "Draft edit saved; no outreach was sent."
+                if decision == "edited"
+                else "Draft rejected; no outreach was sent."
+            ),
+        }
+        if decision in {"approved", "edited"}:
+            audit_entry["body"] = found.get("body", "")
+        plan.setdefault("audit", []).append(audit_entry)
+        write_plans(plans)
     return JSONResponse({"ok": True, "approval": found, "plan_id": plan_id})
 
 
@@ -1356,18 +1441,54 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         return {"city": parts[0], "theme": parts[1], "companies": parts[2]}
     if len(parts) == 2:
         return {"city": parts[0], "theme": parts[1], "companies": ""}
-    match = re.search(
-        r"\bin\s+(?P<city>[^,.;]+?)\s+(?:for|about|on)\s+(?P<theme>[^,.;]+?)(?:\s+with\s+(?P<companies>.+))?$",
+
+    def clean_theme(value: str) -> str:
+        value = re.sub(r"[.!?]+$", "", value.strip())
+        value = re.sub(
+            r"^(?:please\s+)?(?:i\s+(?:want|would like)\s+to\s+)?(?:help\s+me\s+)?(?:host|organize|plan|run|create)\s+",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        ).strip()
+        return compact(re.sub(r"^(?:an|a)\s+", "", value, flags=re.IGNORECASE).strip(), 140)
+
+    def finish(city: str, theme_text: str, companies: str = "") -> dict[str, Any]:
+        city = compact(re.sub(r"[.!?]+$", "", city.strip()), 80)
+        theme_text = clean_theme(theme_text)
+        if city and theme_text:
+            return {"city": city, "theme": theme_text, "companies": compact(companies, 180)}
+        return {"city": city or "Vancouver", "theme": text or "AI agents hackathon", "companies": compact(companies, 180)}
+
+    explicit = re.search(
+        r"\bin\s+(?P<city>[^,.;]+?)\s+(?:for|about|on)\s+(?P<theme>.+?)(?:\s+with\s+(?P<companies>[^,.;]+?))?\s*[.!?]?$",
         text,
         re.IGNORECASE,
     )
-    if match:
-        return {
-            "city": match.group("city").strip(),
-            "theme": match.group("theme").strip(),
-            "companies": (match.group("companies") or "").strip(),
-        }
-    return {"city": "Vancouver", "theme": text or "AI agent builder showcase", "companies": ""}
+    if explicit:
+        return finish(explicit.group("city"), explicit.group("theme"), explicit.group("companies") or "")
+
+    city_with_company = re.search(
+        r"\bin\s+(?P<city>[^,.;]+?)\s+with\s+(?P<companies>[^,.;]+?)\s*[.!?]?$",
+        text,
+        re.IGNORECASE,
+    )
+    if city_with_company:
+        return finish(
+            city_with_company.group("city"),
+            text[: city_with_company.start()],
+            city_with_company.group("companies"),
+        )
+
+    location_markers = list(re.finditer(r"\s+in\s+", text, re.IGNORECASE))
+    if location_markers:
+        location_match = location_markers[-1]
+        candidate = text[location_match.end() :]
+        candidate_core = re.sub(r"[.!?]+$", "", candidate.strip())
+        if candidate_core and len(candidate_core) <= 80 and not re.search(r"[,;]", candidate_core):
+            return finish(candidate_core, text[: location_match.start()])
+
+
+    return {"city": "Vancouver", "theme": text or "AI agents hackathon", "companies": ""}
 
 
 _KEIKI_TURN_KEYS: dict[str, str] | None = None

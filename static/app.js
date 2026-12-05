@@ -117,6 +117,12 @@ function renderTrace(trace = []) {
     : emptyState("No trace steps were recorded.");
 }
 
+function renderWarnings(warnings = []) {
+  const list = document.querySelector("#warning-list");
+  list.innerHTML = warnings.map((warning) => `<p class="warning-item"><span aria-hidden="true">!</span>${escapeHtml(warning)}</p>`).join("");
+  list.classList.toggle("hidden", warnings.length === 0);
+}
+
 function renderHealth(health = {}) {
   const labels = {
     luma_city: "Luma city",
@@ -127,7 +133,14 @@ function renderHealth(health = {}) {
   };
   document.querySelector("#health-list").innerHTML = Object.entries(labels).map(([key, label]) => {
     const state = health[key] || "failed";
-    return `<span class="health-chip ${statusClass(state)}"><span class="chip-dot"></span>${escapeHtml(label)}<b>${escapeHtml(state)}</b></span>`;
+    const descriptions = {
+      live: "Fetched now",
+      cache: "Replayed from an earlier identical response",
+      fallback: "Lower-confidence substitute evidence",
+      skipped: "Not applicable to this brief",
+      failed: "Unavailable; not silently replaced",
+    };
+    return `<span class="health-chip ${statusClass(state)}" title="${escapeHtml(descriptions[state] || state)}"><span class="chip-dot"></span>${escapeHtml(label)}<b>${escapeHtml(state)}</b></span>`;
   }).join("");
 }
 
@@ -285,6 +298,7 @@ function renderPlan(plan, options = {}) {
   document.querySelector("#next-step").textContent = plan.summary.recommended_next_step;
   renderTrace(plan.agent_trace);
   renderHealth(plan.source_health);
+  renderWarnings(plan.warnings || []);
   renderEvents(plan.events, plan.partner_format_history || []);
   renderVenues(plan.venues);
   renderPartners(plan.partners);
@@ -340,7 +354,7 @@ form.addEventListener("submit", async (event) => {
   notice.classList.add("hidden");
   const payload = Object.fromEntries(new FormData(form).entries());
   for (const field of ["city", "theme", "companies"]) payload[field] = payload[field].trim();
-  payload.attendees = Number(payload.attendees);
+  payload.attendees = payload.attendees === "" ? "" : Number(payload.attendees);
   try {
     const response = await fetch("/api/plan", {
       method: "POST",

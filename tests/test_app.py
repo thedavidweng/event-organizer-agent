@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import ExitStack
@@ -425,7 +426,9 @@ class AppTests(unittest.TestCase):
             plan = app.create_plan({"city": "  ", "theme": "\n ", "companies": "", "attendees": 120})
 
         self.assertEqual(plan["input"]["city"], "Vancouver")
-        self.assertEqual(plan["input"]["theme"], "AI agent builder showcase")
+        self.assertEqual(plan["input"]["theme"], "AI agents hackathon")
+        self.assertTrue(any("No city was supplied" in warning for warning in plan["warnings"]))
+        self.assertTrue(any("No theme was supplied" in warning for warning in plan["warnings"]))
 
     def test_missing_calendar_uses_fallback_and_lowers_requested_partner_confidence(self):
         with ExitStack() as stack:
@@ -447,7 +450,7 @@ class AppTests(unittest.TestCase):
         cognition = next(partner for partner in plan["partners"] if partner["name"] == "Cognition")
         resolution = next(item for item in plan["agent_trace"] if item["step"] == "Resolve Cognition Luma calendar")
         history = next(item for item in plan["agent_trace"] if item["step"] == "Read Cognition past calendar events")
-        self.assertEqual(cognition["confidence"], "low")
+        self.assertEqual(cognition["confidence"], "unverified")
         self.assertEqual(resolution["status"], "fallback")
         self.assertEqual(history["status"], "fallback")
 
@@ -483,11 +486,11 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("proven local event formats", plan["summary"]["concept"])
         self.assertNotIn("strong fit", partner_draft["body"])
         self.assertNotIn("Based on comparable Luma events", partner_draft["body"])
-        self.assertIn("exploring whether", partner_draft["body"])
+        self.assertIn("couldn't verify your public event footprint", partner_draft["body"])
         self.assertNotIn("the shortlisted venue", venue_draft["body"])
         self.assertIn("looking for a suitable space", venue_draft["body"])
         cognition = next(partner for partner in plan["partners"] if partner["name"] == "Cognition")
-        self.assertEqual(cognition["confidence"], "low")
+        self.assertEqual(cognition["confidence"], "unverified")
 
     def test_plan_uses_local_event_as_comparable_and_separates_partner_formats(self):
         local_event = event_payload(
@@ -691,6 +694,50 @@ class AppTests(unittest.TestCase):
             "https://onkeiki.com/api/v1/turns/turn-1/complete",
         )
         self.assertEqual(complete_call.kwargs["json"], {"status": "completed"})
+
+    def test_natural_language_message_brief_extracts_city_theme_and_companies(self):
+        cases = {
+            "event in Vancouver for AI agents with Cognition": {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition"},
+            "I want to host an AI hackathon in Vancouver with Cognition": {"city": "Vancouver", "theme": "AI hackathon", "companies": "Cognition"},
+            "a workshop with live demos in Seattle": {"city": "Seattle", "theme": "workshop with live demos", "companies": ""},
+            "Plan an AI hackathon in Seattle.": {"city": "Seattle", "theme": "AI hackathon", "companies": ""},
+            "Plan a workshop in Python in Toronto": {"city": "Toronto", "theme": "workshop in Python", "companies": ""},
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(app.parse_message_brief(text), expected)
+
+    def test_misspelled_city_warns_and_marks_plan_low_confidence(self):
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "app.fetch_luma_city",
+                    return_value={"events": [], "errors": ["city not found"], "url": "https://luma.com/vancuver", "rungs": [], "state": "failed"},
+                )
+            )
+            stack.enter_context(patch("app.enrich_event_records", return_value=([], [])))
+            stack.enter_context(patch("app.fetch_company_calendar", return_value=(None, [])))
+            stack.enter_context(patch("app.collect_web_resources", return_value=([], [], {"luma": "failed"})))
+            stack.enter_context(patch("app.fetch_x_resources", return_value=([], [], "failed")))
+            stack.enter_context(patch("app.save_plan"))
+            plan = app.create_plan({"city": "Vancuver", "theme": "AI agents", "companies": "Cognition", "attendees": 120})
+
+        self.assertEqual(plan["summary"]["confidence"], "low")
+        self.assertIn("Verify the city spelling", plan["summary"]["recommended_next_step"])
+        self.assertTrue(any("Did you mean Vancouver?" in warning for warning in plan["warnings"]))
+
+    def test_save_plan_serializes_concurrent_writes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(app, "PLANS_FILE", Path(tmpdir) / "plans.json"):
+                threads = [
+                    threading.Thread(target=app.save_plan, args=({"id": f"plan-{index}"},))
+                    for index in range(12)
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+                self.assertEqual(len(app.read_plans()), 12)
 
     def test_saved_plan_page_route_serves_the_frontend(self):
         route = next(route for route in app.app.routes if getattr(route, "path", None) == "/plan/{plan_id}")
