@@ -1591,8 +1591,12 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         *(alias.replace("-", " ") for family in CITY_MATCH_FAMILIES for alias in family),
     }
     comma_parts = [part.strip() for part in text.split(",")]
-    prefix_text = comma_parts[0] if len(comma_parts) > 1 else core
-    prefix_companies = ", ".join(comma_parts[1:]) if len(comma_parts) > 1 else companies
+    if companies:
+        prefix_text = core
+        prefix_companies = companies
+    else:
+        prefix_text = comma_parts[0] if len(comma_parts) > 1 else core
+        prefix_companies = ", ".join(comma_parts[1:]) if len(comma_parts) > 1 else ""
     for city_name in sorted(city_prefix_candidates, key=len, reverse=True):
         match = re.match(rf"^{re.escape(city_name)}(?=\s|$)", prefix_text, re.IGNORECASE)
         if not match:
