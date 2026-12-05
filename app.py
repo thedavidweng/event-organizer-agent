@@ -1099,7 +1099,7 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
     local_events = [event for event in events if event_matches_city(event, city)]
     for event in local_events[:10]:
         for name in [event.get("calendar_name", "")]:
-            if not name or len(name) < 3:
+            if not name or len(name) < 3 or name.strip().lower() == "personal":
                 continue
             key = dedupe_key(name)
             entry = partners.setdefault(
