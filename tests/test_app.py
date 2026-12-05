@@ -724,6 +724,29 @@ class AppTests(unittest.TestCase):
         )
         self.assertEqual(complete_call.kwargs["json"], {"status": "completed"})
 
+    def test_plain_message_returns_tokenized_edit_url_for_creator(self):
+        class Request:
+            async def body(self):
+                return b'{"text":"Vancouver / AI agents / Cognition"}'
+
+            def url_for(self, name, **path_params):
+                return f"https://example.com/plan/{path_params['plan_id']}"
+
+        plan = {
+            "id": "plan-1",
+            "edit_token": "organizer-token",
+            "input": {"city": "Vancouver", "theme": "AI agents"},
+        }
+        with patch("app.allow_plan_request", return_value=True):
+            with patch("app.create_plan", return_value=plan):
+                response = asyncio.run(app.api_message(Request()))
+
+        body = json.loads(response.body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["plan_url"], "https://example.com/plan/plan-1")
+        self.assertEqual(body["edit_url"], "https://example.com/plan/plan-1?t=organizer-token")
+        self.assertIn(body["edit_url"], body["reply"])
+
     def test_saved_plan_page_route_serves_the_frontend(self):
         route = next(route for route in app.app.routes if getattr(route, "path", None) == "/plan/{plan_id}")
         response = asyncio.run(app.plan_page(SimpleNamespace()))

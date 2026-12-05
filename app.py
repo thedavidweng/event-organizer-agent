@@ -1675,11 +1675,13 @@ async def api_message(request):
         return rate_limit_response()
     plan = await run_in_threadpool(create_plan, parse_message_brief(text))
     plan_url = str(request.url_for("plan_page", plan_id=plan["id"]))
+    edit_url = f"{plan_url}?t={quote_plus(plan['edit_token'])}"
     return JSONResponse(
         {
-            "reply": f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {plan_url}",
+            "reply": f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {edit_url}",
             "plan_id": plan["id"],
             "plan_url": plan_url,
+            "edit_url": edit_url,
         }
     )
 
