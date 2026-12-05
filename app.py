@@ -574,6 +574,11 @@ def derive_venues(
 ) -> list[dict[str, Any]]:
     venues: dict[str, dict[str, Any]] = {}
     for event in events:
+        event_city = event.get("city") or ""
+        if event_city and normalize_slug(city) not in normalize_slug(event_city):
+            continue
+        if not event_matches_city(event, city):
+            continue
         address = event.get("address") or ""
         venue_name = event.get("venue") or ""
         if not address or "not public" in venue_name.lower():

@@ -276,6 +276,36 @@ class AppTests(unittest.TestCase):
         self.assertIn("cognition-history", [event["id"] for event in selected])
         self.assertIn("devin-history", [event["id"] for event in selected])
 
+    def test_venue_shortlist_excludes_partner_history_from_other_cities(self):
+        events = [
+            {
+                "id": "local-event",
+                "name": "Vancouver Builders Night",
+                "source": "city discovery",
+                "city": "Vancouver",
+                "venue": "Harbour Hall",
+                "address": "10 Water St, Vancouver, BC",
+                "guest_count": 80,
+                "start_at": "2024-03-15T18:00:00Z",
+            },
+            {
+                "id": "sf-partner-event",
+                "name": "Cognition San Francisco Meetup",
+                "source": "partner calendar: Cognition",
+                "city": "San Francisco",
+                "venue": "The Pearl",
+                "address": "601 19th St, San Francisco, CA",
+                "guest_count": 500,
+                "start_at": "2024-03-15T18:00:00Z",
+            },
+        ]
+
+        venues = app.derive_venues(events, "Vancouver", 120, "AI agents", ["Cognition"])
+
+        self.assertTrue(venues)
+        self.assertFalse(any("San Francisco" in venue.get("address", "") for venue in venues))
+        self.assertFalse(any(venue.get("name") == "The Pearl" for venue in venues))
+
     def test_offline_create_plan_returns_expected_sections_and_partner_history(self):
         with ExitStack() as stack:
             for mocked in offline_plan_patches():
