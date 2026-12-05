@@ -38,21 +38,21 @@
             </div>
             <form id="brief-form">
               <label for="city">City <span>Where should it happen?</span></label>
-              <input id="city" name="city" value="Vancouver" autocomplete="address-level2" required>
+              <input id="city" name="city" value="Vancouver" autocomplete="address-level2">
 
               <label for="theme">Theme <span>What brings people together?</span></label>
-              <input id="theme" name="theme" value="AI agents hackathon" required>
+              <input id="theme" name="theme" value="AI agents hackathon">
 
               <label for="companies">Partners <span>Separate names with commas</span></label>
               <input id="companies" name="companies" value="Cognition, Devin" placeholder="Cognition, Devin">
 
               <label for="attendees">Expected attendees <span>Approximate is fine</span></label>
-              <input id="attendees" name="attendees" type="number" min="20" max="1000" value="120" required>
+              <input id="attendees" name="attendees" type="number" min="20" max="1000" value="120">
 
               <button class="primary-button" id="run-button" type="submit">
                 <span>Build my event plan</span><span aria-hidden="true">↗</span>
               </button>
-              <p class="form-footnote">No outreach is sent. You stay in control of every commitment.</p>
+              <p class="form-footnote">Blank fields use visible defaults, disclosed in the plan. No outreach is sent.</p>
             </form>
           </aside>
         </section>
@@ -66,6 +66,8 @@
             </div>
             <span class="plan-pill" id="plan-id"></span>
           </div>
+
+          <div id="warning-list" class="warning-list hidden"></div>
 
           <section class="panel trace-panel">
             <div class="section-heading">
@@ -81,6 +83,12 @@
               <span class="muted small">A fallback is a signal, not a silent substitution.</span>
             </div>
             <div id="health-list" class="health-list"></div>
+            <div class="health-legend" aria-label="Source status definitions">
+              <span><b>Live</b> fetched now</span>
+              <span><b>Cache</b> replayed from an earlier identical response</span>
+              <span><b>Fallback</b> lower-confidence substitute evidence</span>
+              <span><b>Failed</b> unavailable; not silently replaced</span>
+            </div>
           </section>
 
           <section class="panel concept-panel">
