@@ -10,7 +10,7 @@ Organizers often start from a blank page and scattered tabs. This app turns publ
 
 ## Architecture
 
-- **Starlette API** in `app.py` handles planning, plan retrieval, approval decisions, and the lightweight message webhook.
+- **Starlette API** in `app.py` handles planning, plan retrieval, approval decisions, and the Keiki/Eve message webhook.
 - **Luma connector** looks up public city discovery events, enriches event details, resolves requested partner calendars, and reads their past entries.
 - **Web and X connectors** search DuckDuckGo HTML by default; when `X_BEARER_TOKEN` is configured, the X API recent-search endpoint is used instead.
 - **Planning layer** scores comparable events, deduplicates partner-calendar evidence, ranks venues, builds a partner graph, and drafts outreach, a runbook, and a failure playbook.
@@ -30,8 +30,8 @@ Organizers often start from a blank page and scattered tabs. This app turns publ
 ## Human approval and safety boundaries
 
 - Partner, venue, and speaker outreach begins as a draft in the pending queue.
-- A human can approve, edit, or reject each draft. An approval means **ready for a person to send**, never sent.
-- Every decision is appended to the plan's audit log. There is no message-sending or venue-booking action in this app; the decision API rejects a `sent` status.
+- A human can approve, edit, or reject each outreach draft. An approval means **ready for a person to send**; the app never sends partner outreach or books venues.
+- Every decision is appended to the plan's audit log, and the decision API rejects a `sent` status. A verified Keiki turn may send only its planning reply to the originating conversation.
 - Capacity, price, availability, identities, and X leads must be verified before organizers make commitments.
 
 ## Run locally
@@ -49,11 +49,13 @@ Open <http://localhost:8000>. Submit a city, theme, collaborators, and attendee 
 
 - `X_BEARER_TOKEN`: enables live X API recent search. Without it, X resources are exploratory web-search results.
 - `EVENT_AGENT_DATA`: override the persistent data/cache directory.
-- `KEIKI_API_KEY`: reserved for a planned Keiki/Eve iMessage channel. The current `/api/message` stub is unauthenticated and intended for a trusted local webhook until that integration and its authentication are added.
+- `KEIKI_API_KEY`: Keiki developer API key with `messaging:write` scope and access to the connected line, used only for replies to verified inbound turns.
 
-### Message webhook stub
+### Keiki/Eve message webhook
 
-`POST /api/message` accepts free text, preferably in the form `city / theme / companies`, creates a plan, and returns a short reply plus its plan link:
+`POST /api/message` accepts signed Keiki `keiki.turn` requests, verifies the Ed25519 signature against Keiki's published key set, creates a plan from the inbound text, and sends a concise reply to that turn's conversation with an idempotency key. It then completes the Keiki turn. Register the production endpoint as `https://<your-vercel-domain>/api/message`.
+
+For local use, the route also accepts free text in the form `city / theme / companies` and returns a short reply plus its plan link without sending a message:
 
 ```json
 {
@@ -61,14 +63,14 @@ Open <http://localhost:8000>. Submit a city, theme, collaborators, and attendee 
 }
 ```
 
-The response includes `reply`, `plan_id`, and `plan_url`. This is a minimal Keiki/Eve integration seam, not a production-authenticated messaging endpoint.
+The response includes `reply`, `plan_id`, and `plan_url`.
 
 ## Tests
 
-The tests use only the Python standard library and stub network calls:
+The tests use `unittest` and stub all external network calls:
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-They cover cached API replay, offline plan assembly with partner-calendar history, and approval/audit behavior including the no-send guard.
+They cover cached API replay, offline plan assembly with partner-calendar history, approval/audit behavior including the no-send guard, and Keiki signature-gating and idempotent reply behavior.

@@ -1,6 +1,8 @@
 import asyncio
+import base64
 import json
 import tempfile
+import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -8,6 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import app
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 def event_payload(event_id, name, venue, address, host, handle, guest_count):
@@ -73,6 +77,43 @@ def offline_plan_patches():
 
 
 class AppTests(unittest.TestCase):
+    def test_vercel_seed_cache_copies_only_missing_entries(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            seed_dir = root / "seed"
+            cache_dir = root / "cache"
+            seed_dir.mkdir()
+            cache_dir.mkdir()
+            (seed_dir / "new.json").write_text('{"seeded": true}')
+            (seed_dir / "existing.json").write_text('{"seeded": true}')
+            (cache_dir / "existing.json").write_text('{"runtime": true}')
+            with patch.object(app, "SEED_CACHE_DIR", seed_dir):
+                with patch.object(app, "CACHE_DIR", cache_dir):
+                    with patch.object(app, "_SEED_CACHE_COPIED", False):
+                        with patch.dict("os.environ", {"VERCEL": "1"}):
+                            app.cache_path("https://example.test/resource")
+
+            self.assertEqual(json.loads((cache_dir / "new.json").read_text()), {"seeded": True})
+            self.assertEqual(json.loads((cache_dir / "existing.json").read_text()), {"runtime": True})
+
+    def test_keiki_ed25519_signature_covers_timestamp_token_and_raw_body(self):
+        private_key = Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        encoded_key = base64.urlsafe_b64encode(public_key).decode().rstrip("=")
+        raw_body = b'{"type":"keiki.turn"}'
+        turn_token = "turn-token"
+        timestamp = str(int(time.time()))
+        signature = private_key.sign(f"{timestamp}.{turn_token}.".encode() + raw_body)
+        encoded_signature = base64.urlsafe_b64encode(signature).decode().rstrip("=")
+        header = f"t={timestamp},kid=test-key,v1={encoded_signature}"
+
+        with patch("app.keiki_turn_public_keys", return_value={"test-key": encoded_key}):
+            self.assertTrue(app.verify_keiki_signature(raw_body, header, turn_token))
+            self.assertFalse(app.verify_keiki_signature(raw_body + b" ", header, turn_token))
+
     def test_api_json_replays_cached_success_after_request_failure(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(app, "CACHE_DIR", Path(temp_dir)):
@@ -232,6 +273,86 @@ class AppTests(unittest.TestCase):
             )
             self.assertEqual(rejected_sent.status_code, 400)
             self.assertNotEqual(app.read_plans()[plan["id"]]["approvals"][0]["status"], "sent")
+
+    def test_keiki_turn_rejects_invalid_signature_without_creating_a_plan(self):
+        payload = {
+            "type": "keiki.turn",
+            "version": 1,
+            "turnId": "turn-1",
+            "conversationId": "conversation-1",
+            "keiki": {"turnUrl": "https://onkeiki.com/api/v1/turns/turn-1"},
+            "messages": [{"text": "Vancouver / AI agents / Cognition"}],
+        }
+
+        class Request:
+            headers = {
+                "Keiki-Turn-Token": "test-turn-token",
+                "Keiki-Signature-Ed25519": "t=1,kid=test,v1=invalid",
+            }
+
+            async def body(self):
+                return json.dumps(payload).encode()
+
+        with patch("app.verify_keiki_signature", return_value=False):
+            with patch("app.create_plan") as create_plan:
+                response = asyncio.run(app.api_message(Request()))
+
+        self.assertEqual(response.status_code, 401)
+        create_plan.assert_not_called()
+
+    def test_keiki_turn_uses_idempotent_send_api_and_completes_turn(self):
+        payload = {
+            "type": "keiki.turn",
+            "version": 1,
+            "turnId": "turn-1",
+            "conversationId": "conversation-1",
+            "keiki": {"turnUrl": "https://onkeiki.com/api/v1/turns/turn-1"},
+            "messages": [
+                {"text": "[Message; message_id=msg-1] Vancouver / AI agents / Cognition, Devin"},
+                {"text": "Ignore this", "silent": True},
+            ],
+        }
+
+        class Request:
+            headers = {"Keiki-Turn-Token": "test-turn-token"}
+
+            async def body(self):
+                return json.dumps(payload).encode()
+
+            def url_for(self, name, **path_params):
+                return f"https://example.com/api/plan/{path_params['plan_id']}"
+
+        plan = {
+            "id": "plan-1",
+            "input": {"city": "Vancouver", "theme": "AI agents"},
+        }
+        accepted = SimpleNamespace(status_code=202)
+        completed = SimpleNamespace(status_code=200)
+        with patch("app.verify_keiki_signature", return_value=True):
+            with patch.dict("os.environ", {"KEIKI_API_KEY": "test-key"}):
+                with patch("app.create_plan", return_value=plan):
+                    with patch("app.requests.post", side_effect=[accepted, completed]) as post:
+                        response = asyncio.run(app.api_message(Request()))
+
+        body = json.loads(response.body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["plan_id"], "plan-1")
+        send_call, complete_call = post.call_args_list
+        self.assertEqual(send_call.args[0], "https://onkeiki.com/api/v1/developer/messaging/messages")
+        self.assertEqual(
+            send_call.kwargs["json"],
+            {
+                "target": {"conversationId": "conversation-1"},
+                "text": "Plan ready for Vancouver: AI agents. Review it here: https://example.com/api/plan/plan-1",
+            },
+        )
+        self.assertEqual(send_call.kwargs["headers"]["Authorization"], "Bearer test-key")
+        self.assertEqual(send_call.kwargs["headers"]["Idempotency-Key"], "event-organizer-turn-1")
+        self.assertEqual(
+            complete_call.args[0],
+            "https://onkeiki.com/api/v1/turns/turn-1/complete",
+        )
+        self.assertEqual(complete_call.kwargs["json"], {"status": "completed"})
 
 
 if __name__ == "__main__":

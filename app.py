@@ -1,7 +1,9 @@
+import base64
 import hashlib
 import json
 import os
 import re
+import shutil
 import time
 import uuid
 from datetime import datetime, timezone
@@ -10,6 +12,8 @@ from typing import Any
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 
 import requests
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from bs4 import BeautifulSoup
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -20,11 +24,15 @@ from starlette.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+if os.environ.get("VERCEL"):
+    os.environ.setdefault("EVENT_AGENT_DATA", "/tmp/event-organizer-agent-data")
 DATA_DIR = Path(os.environ.get("EVENT_AGENT_DATA", BASE_DIR.parent / "event-organizer-agent-data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PLANS_FILE = DATA_DIR / "plans.json"
 CACHE_DIR = DATA_DIR / "cache"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+SEED_CACHE_DIR = BASE_DIR / "seed_cache"
+_SEED_CACHE_COPIED = False
 
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 EventOrganizerAgent/1.0"
 REQUEST_TIMEOUT = 8
@@ -130,7 +138,24 @@ def save_plan(plan: dict[str, Any]) -> None:
     write_plans(plans)
 
 
+def seed_cache_if_needed() -> None:
+    global _SEED_CACHE_COPIED
+    if _SEED_CACHE_COPIED or not os.environ.get("VERCEL"):
+        return
+    for source in SEED_CACHE_DIR.glob("*.json"):
+        target = CACHE_DIR / source.name
+        if target.exists():
+            continue
+        try:
+            with source.open("rb") as source_file, target.open("xb") as target_file:
+                shutil.copyfileobj(source_file, target_file)
+        except FileExistsError:
+            continue
+    _SEED_CACHE_COPIED = True
+
+
 def cache_path(url: str, params: dict[str, Any] | None = None) -> Path:
+    seed_cache_if_needed()
     key = hashlib.sha256(json.dumps([url, params or {}], sort_keys=True).encode()).hexdigest()
     return CACHE_DIR / f"{key}.json"
 
@@ -1093,11 +1118,168 @@ def parse_message_brief(text: str) -> dict[str, Any]:
     return {"city": "Vancouver", "theme": text or "AI agent builder showcase", "companies": ""}
 
 
+_KEIKI_TURN_KEYS: dict[str, str] | None = None
+_KEIKI_TURN_KEYS_LOADED_AT = 0.0
+
+
+def keiki_turn_public_keys() -> dict[str, str] | None:
+    global _KEIKI_TURN_KEYS, _KEIKI_TURN_KEYS_LOADED_AT
+    if _KEIKI_TURN_KEYS and time.time() - _KEIKI_TURN_KEYS_LOADED_AT < 3600:
+        return _KEIKI_TURN_KEYS
+    try:
+        response = requests.get("https://onkeiki.com/.well-known/keiki-turn-keys.json", timeout=REQUEST_TIMEOUT)
+        if response.status_code != 200:
+            return None
+        keys = response.json().get("keys", [])
+        _KEIKI_TURN_KEYS = {
+            key["kid"]: key["x"]
+            for key in keys
+            if key.get("kty") == "OKP" and key.get("crv") == "Ed25519" and key.get("kid") and key.get("x")
+        }
+        _KEIKI_TURN_KEYS_LOADED_AT = time.time()
+        return _KEIKI_TURN_KEYS
+    except Exception:
+        return None
+
+
+def verify_keiki_signature(raw_body: bytes, signature_header: str | None, turn_token: str | None) -> bool | None:
+    if not signature_header or not turn_token:
+        return False
+    fields = {}
+    for field in signature_header.split(","):
+        key, separator, value = field.partition("=")
+        if separator:
+            fields[key.strip()] = value.strip()
+    timestamp = fields.get("t")
+    key_id = fields.get("kid")
+    signature = fields.get("v1")
+    try:
+        if not timestamp or abs(time.time() - int(timestamp)) > 300 or not key_id or not signature:
+            return False
+        keys = keiki_turn_public_keys()
+        if keys is None:
+            return None
+        encoded_key = keys.get(key_id)
+        if not encoded_key:
+            return False
+        public_key = Ed25519PublicKey.from_public_bytes(
+            base64.urlsafe_b64decode(encoded_key + "=" * (-len(encoded_key) % 4))
+        )
+        signature_bytes = base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4))
+        signed_body = f"{timestamp}.{turn_token}.".encode() + raw_body
+        public_key.verify(signature_bytes, signed_body)
+        return True
+    except (ValueError, InvalidSignature):
+        return False
+
+
+def keiki_turn_complete_url(turn_url: str) -> str | None:
+    parsed = urlparse(turn_url)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme != "https"
+        or not (host == "onkeiki.com" or host.endswith(".onkeiki.com"))
+        or parsed.port not in (None, 443)
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith("/api/v1/turns/")
+    ):
+        return None
+    return turn_url.rstrip("/") + "/complete"
+
+
+def keiki_message_text(messages: Any) -> str:
+    if not isinstance(messages, list):
+        return ""
+    texts = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get("silent"):
+            continue
+        value = message.get("text") or message.get("content") or ""
+        if isinstance(value, list):
+            value = " ".join(
+                item.get("text", "") for item in value if isinstance(item, dict) and item.get("type") == "text"
+            )
+        if not isinstance(value, str):
+            continue
+        value = re.sub(r"^\s*\[Message;\s*message_id=[^\]]+\]\s*", "", value).strip()
+        if value:
+            texts.append(value)
+    return compact("\n".join(texts), 1200)
+
+
+def complete_keiki_turn(turn_url: str, turn_token: str, status: str, error: str | None = None) -> bool:
+    payload: dict[str, str] = {"status": status}
+    if error:
+        payload["error"] = error
+    try:
+        response = requests.post(
+            turn_url,
+            json=payload,
+            headers={"Authorization": f"Bearer {turn_token}"},
+            timeout=REQUEST_TIMEOUT,
+        )
+        return 200 <= response.status_code < 300
+    except Exception:
+        return False
+
+
+async def handle_keiki_turn(request, payload: dict[str, Any], turn_token: str):
+    keiki = payload.get("keiki") if isinstance(payload.get("keiki"), dict) else {}
+    conversation_id = payload.get("conversationId")
+    turn_id = payload.get("turnId") or request.headers.get("Keiki-Turn-Id")
+    complete_url = keiki_turn_complete_url(keiki.get("turnUrl", "")) if isinstance(keiki.get("turnUrl"), str) else None
+    text = keiki_message_text(payload.get("messages"))
+    api_key = os.environ.get("KEIKI_API_KEY")
+    if not isinstance(conversation_id, str) or not conversation_id or not turn_id or not complete_url or not text:
+        return JSONResponse({"error": "Invalid Keiki turn payload"}, status_code=400)
+    if not api_key:
+        return JSONResponse({"error": "Keiki messaging is not configured"}, status_code=503)
+
+    try:
+        plan = create_plan(parse_message_brief(text))
+        plan_url = str(request.url_for("get_plan", plan_id=plan["id"]))
+        reply = f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {plan_url}"
+        send_response = requests.post(
+            "https://onkeiki.com/api/v1/developer/messaging/messages",
+            json={"target": {"conversationId": conversation_id}, "text": reply},
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Idempotency-Key": f"event-organizer-{str(turn_id)[:160]}",
+            },
+            timeout=REQUEST_TIMEOUT,
+        )
+        if not 200 <= send_response.status_code < 300:
+            complete_keiki_turn(complete_url, turn_token, "failed", "Keiki message delivery failed")
+            return JSONResponse({"error": "Keiki message delivery failed"}, status_code=502)
+        if not complete_keiki_turn(complete_url, turn_token, "completed"):
+            return JSONResponse({"error": "Keiki turn completion failed"}, status_code=502)
+        return JSONResponse({"ok": True, "plan_id": plan["id"], "plan_url": plan_url})
+    except Exception:
+        complete_keiki_turn(complete_url, turn_token, "failed", "Event plan generation failed")
+        return JSONResponse({"error": "Event plan generation failed"}, status_code=500)
+
+
 async def api_message(request):
     try:
-        payload = await request.json()
+        raw_body = await request.body()
+        payload = json.loads(raw_body)
     except Exception:
         return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    if payload.get("type") == "keiki.turn":
+        turn_token = request.headers.get("Keiki-Turn-Token")
+        verified = verify_keiki_signature(
+            raw_body,
+            request.headers.get("Keiki-Signature-Ed25519"),
+            turn_token,
+        )
+        if verified is None:
+            return JSONResponse({"error": "Keiki signature verification unavailable"}, status_code=503)
+        if not verified:
+            return JSONResponse({"error": "Invalid Keiki signature"}, status_code=401)
+        return await handle_keiki_turn(request, payload, turn_token)
     text = payload.get("text", "")
     if not isinstance(text, str) or not text.strip():
         return JSONResponse({"error": "text is required"}, status_code=400)
