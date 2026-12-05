@@ -1449,9 +1449,11 @@ async def api_decision(request):
         if not found:
             return JSONResponse({"error": "Approval item not found"}, status_code=404)
         body = payload.get("body")
+        if isinstance(body, str) and len(body) > 8000:
+            return JSONResponse({"error": "Draft body must be 8,000 characters or fewer."}, status_code=413)
         body_changed = isinstance(body, str) and body != found.get("body", "")
         if decision in {"approved", "edited"} and isinstance(body, str):
-            found["body"] = compact(body, 1800)
+            found["body"] = body.strip()
         if decision == "approved":
             found["status"] = "approved — ready to send"
             found["decision"] = "approved"

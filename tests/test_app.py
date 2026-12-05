@@ -183,6 +183,60 @@ class AppTests(unittest.TestCase):
         self.assertTrue(app.event_matches_city({"city": "Los Angeles"}, "LA"))
         self.assertTrue(app.event_matches_city({"luma_place_name": "New York"}, "NYC"))
 
+    def test_decision_preserves_newlines_and_rejects_oversized_body(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "PLANS_FILE", Path(directory) / "plans.json"):
+                plan = {
+                    "id": "plan-1",
+                    "edit_token": "token-1",
+                    "approvals": [{"id": "draft-1", "body": "Original", "title": "Outreach"}],
+                    "audit": [],
+                }
+                app.write_plans({"plan-1": plan})
+
+                class Request:
+                    headers = {}
+
+                    def __init__(self, payload):
+                        self.payload = payload
+
+                    async def json(self):
+                        return self.payload
+
+                body = "First line\n第二行\nThird line"
+                response = asyncio.run(
+                    app.api_decision(
+                        Request(
+                            {
+                                "plan_id": "plan-1",
+                                "item_id": "draft-1",
+                                "decision": "edited",
+                                "edit_token": "token-1",
+                                "body": body,
+                            }
+                        )
+                    )
+                )
+                saved_body = app.read_plans()["plan-1"]["approvals"][0]["body"]
+                too_long = asyncio.run(
+                    app.api_decision(
+                        Request(
+                            {
+                                "plan_id": "plan-1",
+                                "item_id": "draft-1",
+                                "decision": "edited",
+                                "edit_token": "token-1",
+                                "body": "x" * 8001,
+                            }
+                        )
+                    )
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(saved_body, body)
+        self.assertEqual(too_long.status_code, 413)
+        self.assertIn("8,000 characters", json.loads(too_long.body)["error"])
+
     def test_edited_draft_stays_approvable_and_approval_audits_edited_text(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             plan = {
