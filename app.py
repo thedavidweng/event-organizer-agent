@@ -1562,7 +1562,7 @@ def parse_message_brief(text: str) -> dict[str, Any]:
     }
     article_terms = {"a", "an", "the"}
     known_org_tokens = {"anthropic", "aws", "cognition", "devin", "google", "meta", "microsoft", "nvidia", "openai", "vercel"}
-    known_org_names = {"women in ai"}
+    known_org_names = {"center for ai safety", "women in ai"}
 
     def words(value: str) -> list[str]:
         return re.findall(r"\b[^\W_]+\b", value.casefold(), re.UNICODE)
@@ -1570,31 +1570,31 @@ def parse_message_brief(text: str) -> dict[str, Any]:
     def contains_activity(value: str) -> bool:
         return bool(set(words(value)) & activity_terms) or bool(re.search(r"\bq\s*&\s*a\b", value, re.IGNORECASE))
 
-    def looks_like_org_list(value: str) -> bool:
+    def parse_company_clause(value: str) -> str:
         clause = value.strip(" \t\r\n,;:.!?")
         if not clause or contains_activity(clause):
-            return False
-        if re.search(r"[,;]|\band\b", clause, re.IGNORECASE):
+            return ""
+        normalized_name = " ".join(words(clause))
+        if normalized_name in known_org_names:
+            return clause
+        if re.search(r"[,;]|\s+(?:and|&)\s+", clause, re.IGNORECASE):
             items = [
                 item.strip()
-                for item in re.split(r"\s*(?:[,;]|\band\b)\s*", clause, flags=re.IGNORECASE)
+                for item in re.split(r"\s*(?:[,;]|\s+(?:and|&)\s+)\s*", clause, flags=re.IGNORECASE)
                 if item.strip()
             ]
-            return bool(items) and all(
+            if items and all(
                 0 < len(words(item)) <= 3
                 and not (set(words(item)) & (article_terms | activity_terms | {"on", "for"}))
                 for item in items
-            )
+            ):
+                return ", ".join(items)
+            return ""
         tokens = set(words(clause))
-        normalized_name = " ".join(words(clause))
         first_letter = next((character for character in clause if character.isalpha()), "")
         if tokens & article_terms:
-            return False
-        return (
-            normalized_name in known_org_names
-            or bool(tokens & known_org_tokens)
-            or first_letter.isupper()
-        )
+            return ""
+        return clause if tokens & known_org_tokens or first_letter.isupper() else ""
 
     city_names = {
         *CITY_SUGGESTIONS,
@@ -1632,10 +1632,11 @@ def parse_message_brief(text: str) -> dict[str, Any]:
                 )
                 break
 
+    known_city_location = selected_location is not None
     if selected_location is None and location_markers:
         location_match = location_markers[-1]
         suffix = text[location_match.end() :]
-        city_name = re.split(r"\s+with\s+|,", suffix, maxsplit=1, flags=re.IGNORECASE)[0].strip(" \t\r\n.!?")
+        city_name = re.split(r"\s+(?:about|for|on|with)\b|[,;.!?]", suffix, maxsplit=1, flags=re.IGNORECASE)[0].strip()
         if city_name and len(city_name) <= 80:
             selected_location = (
                 location_match.start(),
@@ -1651,9 +1652,17 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         if clause_end < with_match.end():
             continue
         candidate = text[with_match.end() : clause_end]
-        if looks_like_org_list(candidate):
-            companies = candidate.strip(" \t\r\n,;:.!?")
-            company_span = (with_match.start(), clause_end)
+        left_trimmed = candidate.lstrip()
+        candidate = left_trimmed.strip(" \t\r\n,;:.!?")
+        exact_org = " ".join(words(candidate)) in known_org_names
+        boundary = None if exact_org else re.search(r"\s+(?:about|on|for)\s+", candidate, re.IGNORECASE)
+        company_candidate = candidate[: boundary.start()].rstrip() if boundary else candidate
+        normalized_companies = parse_company_clause(company_candidate)
+        if normalized_companies:
+            companies = normalized_companies
+            company_end = with_match.end() + len(candidate) - len(candidate.lstrip())
+            company_end += len(company_candidate)
+            company_span = (with_match.start(), company_end)
             break
 
     if selected_location:
@@ -1665,13 +1674,13 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         suffix_end = company_span[0] if company_span and company_span[0] > city_end else len(text)
         after_city = text[city_end:suffix_end].strip()
         theme_connector = re.match(r"(?:for|about|on)\s+(?P<theme>.+?)\s*[.!?]*$", after_city, re.IGNORECASE)
-        if theme_connector:
+        if known_city_location and theme_connector:
             theme_text = theme_connector.group("theme")
         return finish(city, theme_text, companies)
 
     core = remove_spans(text, [company_span] if company_span else [])
     comma_parts = [part.strip() for part in core.split(",")]
-    prefix_text = comma_parts[0] if len(comma_parts) > 1 else core
+    prefix_text = comma_parts[0] if len(comma_parts) > 1 and not company_span else core
     city_prefix_candidates = {
         *CITY_SUGGESTIONS,
         "seattle",
@@ -1687,8 +1696,7 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         theme_text = prefix_text[match.end("city") :].strip(" ,;:-")
         if not companies and len(comma_parts) > 1:
             comma_companies = ", ".join(comma_parts[1:])
-            if looks_like_org_list(comma_companies):
-                companies = comma_companies
+            companies = parse_company_clause(comma_companies)
         if theme_text:
             return finish(match.group("city"), theme_text, companies)
         if companies:
