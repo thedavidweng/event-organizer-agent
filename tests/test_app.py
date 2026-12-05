@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -305,6 +306,31 @@ class AppTests(unittest.TestCase):
         self.assertTrue(venues)
         self.assertFalse(any("San Francisco" in venue.get("address", "") for venue in venues))
         self.assertFalse(any(venue.get("name") == "The Pearl" for venue in venues))
+
+    def test_future_events_do_not_count_as_observed_attendance(self):
+        future_start = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+        venues = app.derive_venues(
+            [
+                {
+                    "id": "future-event",
+                    "name": "Upcoming Builders Night",
+                    "source": "city discovery",
+                    "city": "Vancouver",
+                    "venue": "Future Hall",
+                    "address": "10 Water St, Vancouver, BC",
+                    "guest_count": 500,
+                    "start_at": future_start,
+                }
+            ],
+            "Vancouver",
+            120,
+            "community meetup",
+        )
+        venue = next(item for item in venues if item["name"] == "Future Hall")
+
+        self.assertEqual(venue["max_attendance"], 0)
+        self.assertNotIn("Observed", venue["capacity"])
+        self.assertTrue(any(line.startswith("upcoming: 1") for line in venue["evidence"]))
 
     def test_offline_create_plan_returns_expected_sections_and_partner_history(self):
         with ExitStack() as stack:

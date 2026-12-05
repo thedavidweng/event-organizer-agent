@@ -566,6 +566,19 @@ def event_matches_city(event: dict[str, Any], city: str) -> bool:
     return city_key in location_key
 
 
+def event_start_time(event: dict[str, Any]) -> datetime | None:
+    start_at = event.get("start_at")
+    if not isinstance(start_at, str) or not start_at.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(start_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def derive_venues(
     events: list[dict[str, Any]],
     city: str,
@@ -574,6 +587,7 @@ def derive_venues(
     partner_companies: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     venues: dict[str, dict[str, Any]] = {}
+    now = datetime.now(timezone.utc)
     for event in events:
         event_city = event.get("city") or ""
         if event_city and normalize_slug(city) not in normalize_slug(event_city):
@@ -597,6 +611,7 @@ def derive_venues(
                 "url": "",
                 "evidence": [],
                 "max_attendance": 0,
+                "upcoming_count": 0,
                 "source_type": "partner-calendar" if event.get("source", "").startswith("partner calendar: ") else "luma",
                 "partner_host_counts": {},
             },
@@ -605,13 +620,17 @@ def derive_venues(
             entry["source_type"] = "luma"
         if event.get("city") and not entry.get("city"):
             entry["city"] = event["city"]
-        entry["evidence"].append(event.get("name", "Luma event"))
-        entry["max_attendance"] = max(entry["max_attendance"], int(event.get("guest_count") or 0))
-        source = event.get("source", "")
-        if source.startswith("partner calendar: "):
-            company = source.removeprefix("partner calendar: ").strip()
-            if company:
-                entry["partner_host_counts"][company] = entry["partner_host_counts"].get(company, 0) + 1
+        start_time = event_start_time(event)
+        if start_time and start_time < now:
+            entry["evidence"].append(event.get("name", "Luma event"))
+            entry["max_attendance"] = max(entry["max_attendance"], int(event.get("guest_count") or 0))
+            source = event.get("source", "")
+            if source.startswith("partner calendar: "):
+                company = source.removeprefix("partner calendar: ").strip()
+                if company:
+                    entry["partner_host_counts"][company] = entry["partner_host_counts"].get(company, 0) + 1
+        elif start_time and start_time >= now:
+            entry["upcoming_count"] += 1
     result = list(venues.values())
     city_key = city.strip().lower()
     for key, rows in CURATED_VENUES.items():
@@ -623,6 +642,9 @@ def derive_venues(
                     item.update({"evidence": ["Curated starting point — verify availability"], "max_attendance": 0, "source_type": "curated"})
                     result.append(item)
     for venue in result:
+        if venue.get("upcoming_count"):
+            count = venue["upcoming_count"]
+            venue["evidence"].append(f"upcoming: {count} {'event' if count == 1 else 'events'}")
         for company, count in venue.get("partner_host_counts", {}).items():
             venue["evidence"].append(f"{company} hosted {count} {'event' if count == 1 else 'events'} here")
         venue["evidence"] = list(dict.fromkeys(venue.get("evidence", [])))
