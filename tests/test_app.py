@@ -74,11 +74,16 @@ def offline_plan_patches():
                 "fallback",
             ),
         ),
-        patch("app.save_plan"),
+        patch("app.store_plan"),
     ]
 
 
 class AppTests(unittest.TestCase):
+    def setUp(self):
+        token_patch = patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": ""})
+        token_patch.start()
+        self.addCleanup(token_patch.stop)
+
     def test_vercel_seed_cache_copies_only_missing_entries(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -168,14 +173,322 @@ class AppTests(unittest.TestCase):
     def test_plan_store_uses_atomic_replace(self):
         with tempfile.TemporaryDirectory() as directory:
             plans_file = Path(directory) / "plans.json"
-            plans = {"plan-1": {"id": "plan-1"}}
+            plan = {"id": "plan-1"}
             original_replace = app.os.replace
             with patch.object(app, "PLANS_FILE", plans_file):
                 with patch("app.os.replace", wraps=original_replace) as replace:
-                    app.write_plans(plans)
+                    app.store_plan(plan)
 
-            self.assertEqual(json.loads(plans_file.read_text()), plans)
+            self.assertEqual(json.loads(plans_file.read_text()), {"plan-1": {**plan, "revision": 1}})
             replace.assert_called_once_with(plans_file.with_suffix(".tmp"), plans_file)
+
+    def test_blob_put_encodes_unicode_plan_as_utf8(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan = {"id": "plan-unicode", "body": "approved — ready to send 中文"}
+            response = SimpleNamespace(raise_for_status=lambda: None)
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "put", return_value=response) as put:
+                        app.store_plan(plan)
+
+            body = put.call_args.kwargs["data"]
+            self.assertIsInstance(body, bytes)
+            self.assertEqual(body.decode("utf-8"), json.dumps({**plan, "revision": 1}, ensure_ascii=False))
+
+    def test_blob_loads_plan_after_local_file_is_cleared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            blob_data = {}
+
+            def response(payload):
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+            def put_blob(url, params, data, headers, timeout):
+                blob_data[params["pathname"]] = data
+                return response({"pathname": params["pathname"]})
+
+            def get_blob(url, params, headers, timeout):
+                if url == app.BLOB_API_URL:
+                    pathname = params["prefix"]
+                    blobs = (
+                        [{"pathname": pathname, "url": f"https://blob.example/{pathname}"}]
+                        if pathname in blob_data
+                        else []
+                    )
+                    return response({"blobs": blobs})
+                self.assertIn("cacheBust", params)
+                pathname = url.removeprefix("https://blob.example/")
+                return response(json.loads(blob_data[pathname]))
+
+            plan = {"id": "plan-blob", "edit_token": "one-time-token", "audit": []}
+            stored_plan = {
+                "id": "plan-blob",
+                "edit_token_hash": app.hashlib.sha256(b"one-time-token").hexdigest(),
+                "audit": [],
+                "revision": 1,
+            }
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "put", side_effect=put_blob) as put:
+                        with patch.object(app.requests, "get", side_effect=get_blob):
+                            app.store_plan(plan)
+                            headers = put.call_args.kwargs["headers"]
+                            self.assertEqual(put.call_args.kwargs["params"], {"pathname": "plans/plan-blob.json"})
+                            self.assertEqual(headers["x-add-random-suffix"], "0")
+                            self.assertEqual(headers["x-allow-overwrite"], "1")
+                            self.assertEqual(headers["x-cache-control-max-age"], "60")
+                            self.assertEqual(headers["x-content-type"], "application/json")
+                            blob_plan = json.loads(blob_data["plans/plan-blob.json"])
+                            self.assertNotIn("edit_token", blob_plan)
+                            self.assertEqual(blob_plan["edit_token_hash"], stored_plan["edit_token_hash"])
+                            plans_file.unlink()
+                            loaded = app.load_plan("plan-blob")
+
+        self.assertEqual(loaded, stored_plan)
+
+    def test_blob_approved_plan_replaces_stale_local_copy_and_gets_served(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan_id = "plan-stale"
+            pathname = f"plans/{plan_id}.json"
+            local_plan = {
+                "id": plan_id,
+                "revision": 1,
+                "approvals": [{"id": "draft-1", "status": "pending"}],
+                "audit": [],
+            }
+            approved_plan = {
+                "id": plan_id,
+                "revision": 2,
+                "edit_token_hash": "stored-hash",
+                "approvals": [{"id": "draft-1", "status": "approved — ready to send"}],
+                "audit": [{"action": "approved"}],
+            }
+            plans_file.write_text(json.dumps({plan_id: local_plan}))
+
+            def response(payload):
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+            def get_blob(url, params, headers, timeout):
+                if url == app.BLOB_API_URL:
+                    self.assertEqual(params, {"prefix": pathname})
+                    return response({"blobs": [{"pathname": pathname, "url": f"https://blob.example/{pathname}"}]})
+                self.assertIn("cacheBust", params)
+                return response(approved_plan)
+
+            class Request:
+                path_params = {"plan_id": plan_id}
+
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "get", side_effect=get_blob):
+                        loaded = app.load_plan(plan_id)
+                        public_response = asyncio.run(app.api_get_plan(Request()))
+
+            self.assertEqual(loaded["approvals"][0]["status"], "approved — ready to send")
+            self.assertEqual(json.loads(plans_file.read_text())[plan_id], approved_plan)
+            public_plan = json.loads(public_response.body)
+            self.assertEqual(public_plan["approvals"][0]["status"], "approved — ready to send")
+            self.assertNotIn("edit_token_hash", public_plan)
+
+    def test_newer_local_revision_wins_without_blob_refresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan_id = "plan-newer-local"
+            pathname = f"plans/{plan_id}.json"
+            local_plan = {"id": plan_id, "revision": 2, "approvals": [{"status": "approved"}]}
+            blob_plan = {"id": plan_id, "revision": 1, "approvals": [{"status": "pending"}]}
+            plans_file.write_text(json.dumps({plan_id: local_plan}))
+
+            def response(payload):
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+            def get_blob(url, params, headers, timeout):
+                if url == app.BLOB_API_URL:
+                    return response({"blobs": [{"pathname": pathname, "url": f"https://blob.example/{pathname}"}]})
+                return response(blob_plan)
+
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "get", side_effect=get_blob):
+                        loaded = app.load_plan(plan_id)
+
+            self.assertEqual(loaded, local_plan)
+            self.assertEqual(json.loads(plans_file.read_text())[plan_id], local_plan)
+
+    def test_plan_get_and_decision_load_run_in_threadpool(self):
+        main_thread = threading.current_thread()
+        operation_threads = []
+        edit_token = "threadpool-token"
+        plan = {
+            "id": "plan-threadpool",
+            "edit_token_hash": app.hashlib.sha256(edit_token.encode()).hexdigest(),
+            "approvals": [{"id": "draft-1", "body": "Draft", "title": "Outreach"}],
+            "audit": [],
+        }
+
+        def load_plan(plan_id):
+            operation_threads.append(threading.current_thread())
+            return plan
+
+        def store_plan(updated_plan):
+            operation_threads.append(threading.current_thread())
+
+        class GetRequest:
+            path_params = {"plan_id": "plan-threadpool"}
+
+        class DecisionRequest:
+            headers = {}
+
+            async def json(self):
+                return {
+                    "plan_id": "plan-threadpool",
+                    "item_id": "draft-1",
+                    "decision": "approved",
+                    "edit_token": edit_token,
+                }
+
+        with patch.object(app, "load_plan", side_effect=load_plan):
+            with patch.object(app, "store_plan", side_effect=store_plan):
+                get_response = asyncio.run(app.api_get_plan(GetRequest()))
+                decision_response = asyncio.run(app.api_decision(DecisionRequest()))
+
+        self.assertEqual(get_response.status_code, 200)
+        self.assertEqual(decision_response.status_code, 200)
+        self.assertEqual(len(operation_threads), 3)
+        self.assertTrue(all(thread is not main_thread for thread in operation_threads))
+
+    def test_approval_writes_updated_plan_to_blob(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            uploads = []
+            blob_data = {}
+
+            def response(payload):
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+            def put_blob(url, params, data, headers, timeout):
+                plan_data = json.loads(data)
+                uploads.append(plan_data)
+                blob_data[params["pathname"]] = plan_data
+                return response({})
+
+            def get_blob(url, params, headers, timeout):
+                if url == app.BLOB_API_URL:
+                    pathname = params["prefix"]
+                    blobs = (
+                        [{"pathname": pathname, "url": f"https://blob.example/{pathname}"}]
+                        if pathname in blob_data
+                        else []
+                    )
+                    return response({"blobs": blobs})
+                pathname = url.removeprefix("https://blob.example/")
+                return response(blob_data[pathname])
+
+            plan = {
+                "id": "plan-approval",
+                "edit_token_hash": app.hashlib.sha256(b"token-1").hexdigest(),
+                "approvals": [{"id": "draft-1", "body": "Original", "title": "Outreach"}],
+                "audit": [],
+            }
+
+            class Request:
+                headers = {}
+
+                async def json(self):
+                    return {
+                        "plan_id": "plan-approval",
+                        "item_id": "draft-1",
+                        "decision": "approved",
+                        "edit_token": "token-1",
+                    }
+
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "put", side_effect=put_blob):
+                        with patch.object(app.requests, "get", side_effect=get_blob):
+                            app.store_plan(plan)
+                            uploads.clear()
+                            result = asyncio.run(app.api_decision(Request()))
+
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(uploads[-1]["approvals"][0]["status"], "approved — ready to send")
+            self.assertEqual(uploads[-1]["audit"][-1]["action"], "approved")
+            self.assertNotIn("edit_token", uploads[-1])
+
+    def test_blob_failure_keeps_plan_available_from_local_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan = {"id": "plan-fallback", "approvals": [], "audit": []}
+            blob_miss = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"blobs": []})
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "put", side_effect=app.requests.ConnectionError("unavailable")):
+                        app.store_plan(plan)
+                    with patch.object(app.requests, "get", return_value=blob_miss):
+                        self.assertEqual(app.load_plan("plan-fallback"), {**plan, "revision": 1})
+
+    def test_blob_read_exception_falls_back_to_local_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan = {"id": "plan-read-failure", "approvals": [], "audit": []}
+            plans_file.write_text(json.dumps({plan["id"]: plan}))
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "get", side_effect=app.requests.ConnectionError("unavailable")):
+                        self.assertEqual(app.load_plan(plan["id"]), plan)
+
+    def test_get_plan_never_returns_edit_token_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan = {
+                "id": "plan-public",
+                "edit_token": "legacy-token",
+                "edit_token_hash": "stored-hash",
+            }
+            plans_file.write_text(json.dumps({"plan-public": plan}))
+
+            class Request:
+                path_params = {"plan_id": "plan-public"}
+
+            with patch.object(app, "PLANS_FILE", plans_file):
+                result = asyncio.run(app.api_get_plan(Request()))
+
+        public_plan = json.loads(result.body)
+        self.assertNotIn("edit_token", public_plan)
+        self.assertNotIn("edit_token_hash", public_plan)
+
+    def test_legacy_plain_token_plan_remains_approvable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            legacy_plan = {
+                "id": "legacy-plan",
+                "edit_token": "legacy-token",
+                "approvals": [{"id": "draft-1", "body": "Original"}],
+                "audit": [],
+            }
+            plans_file.write_text(json.dumps({"legacy-plan": legacy_plan}))
+
+            class Request:
+                headers = {}
+
+                async def json(self):
+                    return {
+                        "plan_id": "legacy-plan",
+                        "item_id": "draft-1",
+                        "decision": "approved",
+                        "edit_token": "legacy-token",
+                    }
+
+            with patch.object(app, "PLANS_FILE", plans_file):
+                result = asyncio.run(app.api_decision(Request()))
+                saved = app.load_plan("legacy-plan")
+
+        self.assertEqual(result.status_code, 200)
+        self.assertNotIn("edit_token", saved)
+        self.assertEqual(saved["edit_token_hash"], app.hashlib.sha256(b"legacy-token").hexdigest())
+        self.assertEqual(saved["approvals"][0]["status"], "approved — ready to send")
 
     def test_city_aliases_match_local_event_display_names(self):
         self.assertTrue(app.event_matches_city({"city": "New York"}, "NYC"))
@@ -230,7 +543,7 @@ class AppTests(unittest.TestCase):
                     "approvals": [{"id": "draft-1", "body": "Original", "title": "Outreach"}],
                     "audit": [],
                 }
-                app.write_plans({"plan-1": plan})
+                app.store_plan(plan)
 
                 class Request:
                     headers = {}
@@ -255,7 +568,7 @@ class AppTests(unittest.TestCase):
                         )
                     )
                 )
-                saved_body = app.read_plans()["plan-1"]["approvals"][0]["body"]
+                saved_body = app.load_plan("plan-1")["approvals"][0]["body"]
                 too_long = asyncio.run(
                     app.api_decision(
                         Request(
@@ -284,7 +597,7 @@ class AppTests(unittest.TestCase):
                 "audit": [],
             }
             with patch.object(app, "PLANS_FILE", Path(temp_dir) / "plans.json"):
-                app.write_plans({plan["id"]: plan})
+                app.store_plan(plan)
 
                 class Request:
                     headers = {}
@@ -321,7 +634,7 @@ class AppTests(unittest.TestCase):
                         )
                     )
                 )
-                saved = app.read_plans()[plan["id"]]
+                saved = app.load_plan(plan["id"])
 
         self.assertEqual(edit.status_code, 200)
         self.assertEqual(json.loads(edit.body)["approval"]["status"], "edited")
@@ -651,7 +964,7 @@ class AppTests(unittest.TestCase):
             stack.enter_context(patch("app.fetch_company_calendar", return_value=(None, [])))
             stack.enter_context(patch("app.collect_web_resources", return_value=([], [], {"luma": "failed"})))
             stack.enter_context(patch("app.fetch_x_resources", return_value=([], [], "failed")))
-            stack.enter_context(patch("app.save_plan"))
+            stack.enter_context(patch("app.store_plan"))
             plan = app.create_plan(
                 {"city": "Atlantis", "theme": "AI agents", "companies": "Cognition", "attendees": 120}
             )
@@ -717,7 +1030,7 @@ class AppTests(unittest.TestCase):
             )
             stack.enter_context(patch("app.collect_web_resources", return_value=([], [], {})))
             stack.enter_context(patch("app.fetch_x_resources", return_value=([], [], "failed")))
-            stack.enter_context(patch("app.save_plan"))
+            stack.enter_context(patch("app.store_plan"))
             plan = app.create_plan(
                 {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition, Devin", "attendees": 120}
             )
@@ -735,7 +1048,7 @@ class AppTests(unittest.TestCase):
                 plan = app.create_plan(
                     {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition, Devin", "attendees": 120}
                 )
-            app.write_plans({plan["id"]: plan})
+            app.store_plan(plan)
 
             class Request:
                 def __init__(self, payload, headers=None):
@@ -764,7 +1077,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(wrong_token.status_code, 403)
             self.assertEqual(approved.status_code, 200)
             self.assertEqual(approved_body["approval"]["status"], "approved — ready to send")
-            saved = app.read_plans()[plan["id"]]
+            saved = app.load_plan(plan["id"])
             self.assertEqual(saved["audit"][-1]["action"], "approved")
             self.assertIn("no outreach was sent", saved["audit"][-1]["note"])
 
@@ -786,7 +1099,7 @@ class AppTests(unittest.TestCase):
                 )
             )
             self.assertEqual(rejected_sent.status_code, 400)
-            self.assertNotEqual(app.read_plans()[plan["id"]]["approvals"][0]["status"], "sent")
+            self.assertNotEqual(app.load_plan(plan["id"])["approvals"][0]["status"], "sent")
 
     def test_keiki_turn_rejects_invalid_signature_without_creating_a_plan(self):
         payload = {
@@ -910,7 +1223,7 @@ class AppTests(unittest.TestCase):
             patch("app.fetch_calendar_history", return_value=([sf_event], None, "live")),
             patch("app.collect_web_resources", return_value=([], [], {"luma": "failed", "venue": "failed", "partner": "failed"})),
             patch("app.fetch_x_resources", return_value=([], [], "failed")),
-            patch("app.save_plan"),
+            patch("app.store_plan"),
         ]
         with ExitStack() as stack:
             for mocked in patches:
@@ -931,7 +1244,7 @@ class AppTests(unittest.TestCase):
             patch("app.fetch_company_calendar", return_value=(None, ["not found"])),
             patch("app.collect_web_resources", return_value=([], [], {"luma": "failed", "venue": "failed", "partner": "failed"})),
             patch("app.fetch_x_resources", return_value=([], [], "failed")),
-            patch("app.save_plan"),
+            patch("app.store_plan"),
         ]
         with ExitStack() as stack:
             for mocked in patches:
@@ -991,6 +1304,59 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("No city was supplied" in warning for warning in plan["warnings"]))
         self.assertTrue(any("No theme was supplied" in warning for warning in plan["warnings"]))
 
+    def test_api_plan_accepts_companies_array(self):
+        payload = {
+            "city": "Vancouver",
+            "theme": "AI agents hackathon",
+            "companies": ["Cognition", "Devin"],
+            "attendees": 120,
+        }
+
+        class Request:
+            headers = {}
+            client = SimpleNamespace(host="198.51.100.12")
+
+            async def json(self):
+                return payload
+
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            stack.enter_context(patch("app.allow_plan_request", return_value=True))
+            response = asyncio.run(app.api_plan(Request()))
+
+        self.assertEqual(response.status_code, 200)
+        plan = json.loads(response.body)
+        self.assertEqual(plan["input"]["companies"], ["Cognition", "Devin"])
+        self.assertTrue(any(partner["name"] == "Cognition" for partner in plan["partners"]))
+        self.assertTrue(any(partner["name"] == "Devin" for partner in plan["partners"]))
+
+    def test_api_plan_defaults_nonnumeric_attendees_without_server_error(self):
+        payload = {
+            "city": "Vancouver",
+            "theme": "AI agents hackathon",
+            "companies": "Cognition, Devin",
+            "attendees": "a crowd",
+        }
+
+        class Request:
+            headers = {}
+            client = SimpleNamespace(host="198.51.100.13")
+
+            async def json(self):
+                return payload
+
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            stack.enter_context(patch("app.allow_plan_request", return_value=True))
+            response = asyncio.run(app.api_plan(Request()))
+
+        self.assertEqual(response.status_code, 200)
+        plan = json.loads(response.body)
+        self.assertEqual(plan["input"]["attendees"], 120)
+        self.assertTrue(any("was not a number; using 120" in warning for warning in plan["warnings"]))
+
     def test_natural_language_message_brief_extracts_city_theme_and_companies(self):
         cases = {
             "event in Vancouver for AI agents with Cognition": {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition"},
@@ -1022,18 +1388,18 @@ class AppTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(app.parse_message_brief(text), expected)
 
-    def test_save_plan_serializes_concurrent_writes(self):
+    def test_store_plan_serializes_concurrent_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(app, "PLANS_FILE", Path(directory) / "plans.json"):
                 threads = [
-                    threading.Thread(target=app.save_plan, args=({"id": f"plan-{index}"},))
+                    threading.Thread(target=app.store_plan, args=({"id": f"plan-{index}"},))
                     for index in range(12)
                 ]
                 for thread in threads:
                     thread.start()
                 for thread in threads:
                     thread.join()
-                self.assertEqual(len(app.read_plans()), 12)
+                self.assertEqual(sum(app.load_plan(f"plan-{index}") is not None for index in range(12)), 12)
 
 
 if __name__ == "__main__":
