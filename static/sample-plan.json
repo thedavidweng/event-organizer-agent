@@ -1,6 +1,6 @@
 {
-  "id": "f0330b5fe5",
-  "created_at": "2026-12-05T18:39:42.349551+00:00",
+  "id": "3fe0112164",
+  "created_at": "2026-12-05T18:53:16.410402+00:00",
   "input": {
     "city": "Vancouver",
     "theme": "AI agents hackathon",
@@ -41,6 +41,7 @@
       "venue": "Fourth floor, Unit 400. 322 Water St #400, Vancouver, BC V6B 1B6.",
       "address": "322 Water St, Vancouver, BC V6B 1B6, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Jory",
         "Gavin Ching"
@@ -74,6 +75,9 @@
     },
     "confidence": "medium"
   },
+  "warnings": [
+    "Research is degraded for x; cached or fallback leads are labelled and must be verified before commitments."
+  ],
   "events": [
     {
       "id": "evt-7DHVRudtkRZdLKF",
@@ -85,6 +89,7 @@
       "venue": "Fourth floor, Unit 400. 322 Water St #400, Vancouver, BC V6B 1B6.",
       "address": "322 Water St, Vancouver, BC V6B 1B6, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Jory",
         "Gavin Ching"
@@ -126,6 +131,7 @@
       "venue": "Big Baby Film Rentals",
       "address": "Big Baby Film Rentals, 1101 Union St, Vancouver, BC V6A 2C7, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Jordan Siudy",
         "Matteo Welsh"
@@ -164,6 +170,7 @@
       "venue": "580 Clark Dr studio 580",
       "address": "580 Clark Dr studio 580, Vancouver, BC V5L 3H7, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Casa Tropico"
       ],
@@ -197,6 +204,7 @@
       "venue": "2nd floor space of August Brewing",
       "address": "Brewing August, 1614 W 3rd Ave, Vancouver, BC V6J 1K2, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Sofya Babak"
       ],
@@ -230,6 +238,7 @@
       "venue": "Z-Space",
       "address": "Z-Space, 505 Hamilton St Unit 301 - 302 - 303, Vancouver, BC V6B 2R1, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Divergent Futures Research & Critical Interventions Hub"
       ],
@@ -263,6 +272,7 @@
       "venue": "The Naam",
       "address": "The Naam, 2724 W 4th Ave, Vancouver, BC V6K 1R1, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Chronically Offline"
       ],
@@ -289,7 +299,7 @@
     },
     {
       "id": "evt-CjajbNGdqdbi0FA",
-      "name": "Vancouver New Liberals — Holiday Party with Abundant Housing Vancouver",
+      "name": "Vancouver New Liberals \u2014 Holiday Party with Abundant Housing Vancouver",
       "url": "https://luma.com/cnl-q0vq",
       "start_at": "2026-12-10T00:00:00.000Z",
       "end_at": "2026-12-10T04:00:00.000Z",
@@ -297,6 +307,7 @@
       "venue": "Alibi Room",
       "address": "Alibi Room, 157 Alexander St, Vancouver, BC V6A 1B8, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Center for New Liberalism",
         "Vancouver New Liberals"
@@ -336,6 +347,7 @@
       "venue": "Killer Ice Cream",
       "address": "Killer Ice Cream, 3659 W 4th Ave, Vancouver, BC V6R 1P2, Canada",
       "city": "Vancouver",
+      "luma_place_name": "Vancouver",
       "host_names": [
         "Create in Vancouver"
       ],
@@ -368,6 +380,7 @@
       "venue": "Unidade Ibmec",
       "address": "Unidade Ibmec, Av. Armando Lombardi, 940 - Barra da Tijuca, Rio de Janeiro - RJ, 22640-000, Brazil",
       "city": "Rio de Janeiro",
+      "luma_place_name": "",
       "host_names": [
         "Emerson Delatorre",
         "Taynara Jaegger da Silva",
@@ -414,14 +427,14 @@
         "mattbergland"
       ],
       "categories": [],
-      "calendar_name": "Fazedor de Código",
-      "calendar_description": "Comunidade tech com encontros recorrentes presenciais e online sobre desenvolvimento de Software, Inteligência Artificial e mais.",
+      "calendar_name": "Fazedor de C\u00f3digo",
+      "calendar_description": "Comunidade tech com encontros recorrentes presenciais e online sobre desenvolvimento de Software, Intelig\u00eancia Artificial e mais.",
       "guest_count": 166,
       "cover_url": "https://images.lumacdn.com/uploads/mr/09b708e3-0ae2-41a1-a759-777d1a9f97b1.jpg",
       "location_type": "offline",
       "source": "partner calendar: Devin",
       "score": 23,
-      "why_relevant": "matches “hackathon”; mentions cognition; mentions devin"
+      "why_relevant": "matches \u201chackathon\u201d; mentions cognition; mentions devin"
     },
     {
       "id": "calev-OSDcqps7tl8iAWN",
@@ -433,6 +446,7 @@
       "venue": "Meet in front of the Venetian lobby at 5:30pm or 6:00pm to get onboard the upscale party buses to connect with peers on the way to the event. Or, you're more than welcome to meet directly at the venue a short-trip off the strip. See you there!",
       "address": "the INDUSTRIAL event space, 2330 S Industrial Rd, Las Vegas, NV 89102, USA",
       "city": "Las Vegas",
+      "luma_place_name": "",
       "host_names": [
         "Twingate Events",
         "Devin",
@@ -471,18 +485,19 @@
       "location_type": "offline",
       "source": "partner calendar: Devin",
       "score": 21,
-      "why_relevant": "matches “agents”; mentions cognition; mentions devin"
+      "why_relevant": "matches \u201cagents\u201d; mentions cognition; mentions devin"
     },
     {
       "id": "calev-5FWXcsDA2i0zsFw",
-      "name": "Devin Meetup São Paulo",
+      "name": "Devin Meetup S\u00e3o Paulo",
       "url": "https://luma.com/devin-sp-4",
       "start_at": "2026-11-25T21:00:00.000Z",
       "end_at": "2026-11-26T00:00:00.000Z",
       "timezone": "America/Sao_Paulo",
       "venue": "Venue not public",
       "address": "",
-      "city": "São Paulo",
+      "city": "S\u00e3o Paulo",
+      "luma_place_name": "",
       "host_names": [
         "Matheus Pagani",
         "nader dabit",
@@ -524,7 +539,7 @@
         "mattbergland"
       ],
       "categories": [
-        "São Paulo"
+        "S\u00e3o Paulo"
       ],
       "calendar_name": "Vibe Space",
       "calendar_description": "Vibe Space is the world's first AI school for generalists, builders, and founders. Join us at vibespace.so",
@@ -545,6 +560,7 @@
       "venue": "Andy's Pizza",
       "address": "Andy's Pizza, 2001 International Dr, McLean, VA 22102, USA",
       "city": "McLean",
+      "luma_place_name": "",
       "host_names": [
         "Lucy Chen",
         "Abu Jalloh",
@@ -592,7 +608,7 @@
     },
     {
       "id": "calev-a1zP4daCJWOme2J",
-      "name": "Devin Community Meetup — Singapore",
+      "name": "Devin Community Meetup \u2014 Singapore",
       "url": "https://luma.com/devinmeetupsg",
       "start_at": "2026-12-02T10:00:00.000Z",
       "end_at": "2026-12-02T13:00:00.000Z",
@@ -600,6 +616,7 @@
       "venue": "Venue not public",
       "address": "",
       "city": "Singapore",
+      "luma_place_name": "",
       "host_names": [
         "Yong Quan Tan",
         "An Ting (SGInnovate)",
@@ -625,7 +642,7 @@
       ],
       "categories": [],
       "calendar_name": "Devin Singapore Community",
-      "calendar_description": "A home for people building with Devin in Singapore 🇸🇬 Learn more about Devin: https://cognition.ai",
+      "calendar_description": "A home for people building with Devin in Singapore \ud83c\uddf8\ud83c\uddec Learn more about Devin: https://cognition.ai",
       "guest_count": 91,
       "cover_url": "https://images.lumacdn.com/uploads/zg/4c892f2b-fb6f-454f-b991-cfc978a75c6a.png",
       "location_type": "offline",
@@ -643,6 +660,7 @@
       "venue": "Street parking or paid parking at the WeWork Wynwood Garage.",
       "address": "The DOCK, 400 NW 26th St, Miami, FL 33127, USA",
       "city": "Miami",
+      "luma_place_name": "",
       "host_names": [
         "Isabella Mongalo",
         "The LAB Miami",
@@ -708,6 +726,7 @@
       "venue": "Superfrico",
       "address": "Superfrico, Chelsea Tower, 3708 S Las Vegas Blvd Level 2, Las Vegas, NV 89109, USA",
       "city": "Las Vegas",
+      "luma_place_name": "",
       "host_names": [
         "Browserbase",
         "Braintrust",
@@ -769,6 +788,7 @@
       "venue": "Venue not public",
       "address": "",
       "city": "Las Vegas",
+      "luma_place_name": "",
       "host_names": [
         "Rootly",
         "Tailscale",
@@ -843,7 +863,7 @@
       "name": "Big Baby Film Rentals",
       "address": "Big Baby Film Rentals, 1101 Union St, Vancouver, BC V6A 2C7, Canada",
       "city": "Vancouver",
-      "capacity": "Unknown — infer from past attendance",
+      "capacity": "Unknown \u2014 infer from past attendance",
       "cost": "Ask venue",
       "fit": "Observed hosting comparable Luma events",
       "url": "",
@@ -861,7 +881,7 @@
       "name": "580 Clark Dr studio 580",
       "address": "580 Clark Dr studio 580, Vancouver, BC V5L 3H7, Canada",
       "city": "Vancouver",
-      "capacity": "Unknown — infer from past attendance",
+      "capacity": "Unknown \u2014 infer from past attendance",
       "cost": "Ask venue",
       "fit": "Observed hosting comparable Luma events",
       "url": "",
@@ -879,7 +899,7 @@
       "name": "2nd floor space of August Brewing",
       "address": "Brewing August, 1614 W 3rd Ave, Vancouver, BC V6J 1K2, Canada",
       "city": "Vancouver",
-      "capacity": "Unknown — infer from past attendance",
+      "capacity": "Unknown \u2014 infer from past attendance",
       "cost": "Ask venue",
       "fit": "Observed hosting comparable Luma events",
       "url": "",
@@ -897,7 +917,7 @@
       "name": "Z-Space",
       "address": "Z-Space, 505 Hamilton St Unit 301 - 302 - 303, Vancouver, BC V6B 2R1, Canada",
       "city": "Vancouver",
-      "capacity": "Unknown — infer from past attendance",
+      "capacity": "Unknown \u2014 infer from past attendance",
       "cost": "Ask venue",
       "fit": "Observed hosting comparable Luma events",
       "url": "",
@@ -915,7 +935,7 @@
       "name": "The Naam",
       "address": "The Naam, 2724 W 4th Ave, Vancouver, BC V6K 1R1, Canada",
       "city": "Vancouver",
-      "capacity": "Unknown — infer from past attendance",
+      "capacity": "Unknown \u2014 infer from past attendance",
       "cost": "Ask venue",
       "fit": "Observed hosting comparable Luma events",
       "url": "",
@@ -935,7 +955,8 @@
       "name": "Cognition",
       "type": "Requested collaborator",
       "evidence": [
-        "Named by organizer as a desired partner"
+        "Named by organizer as a desired partner",
+        "Format evidence: Climbing @ Benchmark"
       ],
       "angle": "Ask for co-hosting, speaker time, credits, venue access or demo judges",
       "confidence": "high"
@@ -952,40 +973,62 @@
       "confidence": "high"
     },
     {
-      "name": "bc-ai.ca",
-      "type": "Web-discovered ecosystem resource",
+      "name": "BIOS SPHERE",
+      "type": "Luma host/community",
       "evidence": [
-        "Vancouver AI Events & Community Meetups · BC + AI"
+        "Agent Building Competition"
       ],
-      "angle": "Research for sponsorship, speakers, venue referrals or community distribution",
-      "confidence": "exploratory"
+      "angle": "Potential co-host, community distribution channel or speaker source",
+      "confidence": "medium"
     },
     {
-      "name": "vancouver.bc-ai.net",
-      "type": "Web-discovered ecosystem resource",
+      "name": "Jory",
+      "type": "Luma host/community",
       "evidence": [
-        "Vancouver AI"
+        "Agent Building Competition"
       ],
-      "angle": "Research for sponsorship, speakers, venue referrals or community distribution",
-      "confidence": "exploratory"
+      "angle": "Potential co-host, community distribution channel or speaker source",
+      "confidence": "medium",
+      "x_url": "https://x.com/jorybraun"
     },
     {
-      "name": "luma.com",
-      "type": "Web-discovered ecosystem resource",
+      "name": "Gavin Ching",
+      "type": "Luma host/community",
       "evidence": [
-        "Devin Hackathon: Agents Of Chaos - Vancouver · Luma"
+        "Agent Building Competition"
       ],
-      "angle": "Research for sponsorship, speakers, venue referrals or community distribution",
-      "confidence": "exploratory"
+      "angle": "Potential co-host, community distribution channel or speaker source",
+      "confidence": "medium",
+      "x_url": "https://x.com/gching"
     },
     {
-      "name": "devin.ai",
-      "type": "Web-discovered ecosystem resource",
+      "name": "Personal",
+      "type": "Luma host/community",
       "evidence": [
-        "Community | Devin"
+        "Yo! Lets Link V3 - Filmmakers Event",
+        "Tidepool Trivia Night",
+        "Bedazzling Workshop | Vancouver"
       ],
-      "angle": "Research for sponsorship, speakers, venue referrals or community distribution",
-      "confidence": "exploratory"
+      "angle": "Potential co-host, community distribution channel or speaker source",
+      "confidence": "medium"
+    },
+    {
+      "name": "Jordan Siudy",
+      "type": "Luma host/community",
+      "evidence": [
+        "Yo! Lets Link V3 - Filmmakers Event"
+      ],
+      "angle": "Potential co-host, community distribution channel or speaker source",
+      "confidence": "medium"
+    },
+    {
+      "name": "Matteo Welsh",
+      "type": "Luma host/community",
+      "evidence": [
+        "Yo! Lets Link V3 - Filmmakers Event"
+      ],
+      "angle": "Potential co-host, community distribution channel or speaker source",
+      "confidence": "medium"
     }
   ],
   "resources": [
@@ -998,17 +1041,17 @@
       "kind": "luma"
     },
     {
-      "title": "Sozu Hack — Not Denver Virtual AI Hack - Luma",
+      "title": "Sozu Hack \u2014 Not Denver Virtual AI Hack - Luma",
       "url": "https://lu.ma/ca1v0dh3",
-      "snippet": "No Denver AI Hack is a virtual hackathon running from Feb 23 - Mar 8 hosted by Sozu Haus. View all bounty information HERE. RULES: Your project meets the…",
+      "snippet": "No Denver AI Hack is a virtual hackathon running from Feb 23 - Mar 8 hosted by Sozu Haus. View all bounty information HERE. RULES: Your project meets the\u2026",
       "query": "site:lu.ma Vancouver AI agents hackathon Cognition Devin",
       "cached": true,
       "kind": "luma"
     },
     {
-      "title": "CodeMasters Talks: The Future of Multi-Modal GenAI · Luma",
+      "title": "CodeMasters Talks: The Future of Multi-Modal GenAI \u00b7 Luma",
       "url": "https://lu.ma/j1tji1jt",
-      "snippet": "🔍 Inside the Talks This edition will feature three expert perspectives on integrating multi-modal data, evaluating LLM behavior, and scaling AI systems in the enterprise. - Prof. Desislava Petrova-Antonova, research group leader at GATE In…",
+      "snippet": "\ud83d\udd0d Inside the Talks This edition will feature three expert perspectives on integrating multi-modal data, evaluating LLM behavior, and scaling AI systems in the enterprise. - Prof. Desislava Petrova-Antonova, research group leader at GATE In\u2026",
       "query": "site:lu.ma Vancouver AI agents hackathon Cognition Devin",
       "cached": true,
       "kind": "luma"
@@ -1056,7 +1099,7 @@
     {
       "title": "AI Events in Vancouver | Conferences, Meetups & Talks",
       "url": "https://allevents.in/vancouver/artificial-intelligence",
-      "snippet": "Dive into the future of artificial intelligence at AI events and conferences in Vancouver ! From workshops and conferences to hackathons and meetups, find the perfect AI event for you. Explore the latest trends, network with experts, and d…",
+      "snippet": "Dive into the future of artificial intelligence at AI events and conferences in Vancouver ! From workshops and conferences to hackathons and meetups, find the perfect AI event for you. Explore the latest trends, network with experts, and d\u2026",
       "query": "Vancouver AI agents hackathon event venue rental",
       "cached": true,
       "kind": "venue"
@@ -1070,7 +1113,7 @@
       "kind": "venue"
     },
     {
-      "title": "Vancouver AI Events & Community Meetups · BC + AI",
+      "title": "Vancouver AI Events & Community Meetups \u00b7 BC + AI",
       "url": "https://bc-ai.ca/events",
       "snippet": "Find Vancouver AI meetups , Vancouver AI community meetup dates, BC + AI events, deep dives, and past gatherings across British Columbia.",
       "query": "Vancouver AI agents hackathon community sponsor meetup Cognition Devin",
@@ -1080,21 +1123,21 @@
     {
       "title": "Vancouver AI",
       "url": "https://vancouver.bc-ai.net/",
-      "snippet": "The Vancouver AI community invites everyone interested in AI , including researchers, artists, and entrepreneurs, to engage in various activities, events, and resources aimed at building a grassroots AI community in the region - multi-moda…",
+      "snippet": "The Vancouver AI community invites everyone interested in AI , including researchers, artists, and entrepreneurs, to engage in various activities, events, and resources aimed at building a grassroots AI community in the region - multi-moda\u2026",
       "query": "Vancouver AI agents hackathon community sponsor meetup Cognition Devin",
       "cached": true,
       "kind": "partner"
     },
     {
-      "title": "Devin Hackathon: Agents Of Chaos - Vancouver · Luma",
+      "title": "Devin Hackathon: Agents Of Chaos - Vancouver \u00b7 Luma",
       "url": "https://luma.com/vmerbbas",
-      "snippet": "Agents of Chaos is a July 4 AI hackathon in Vancouver for builders, designers, engineers, artists, and agents of questionable alignment. We will provide Devin …",
+      "snippet": "Agents of Chaos is a July 4 AI hackathon in Vancouver for builders, designers, engineers, artists, and agents of questionable alignment. We will provide Devin \u2026",
       "query": "Vancouver AI agents hackathon community sponsor meetup Cognition Devin",
       "cached": true,
       "kind": "partner"
     },
     {
-      "title": "Vancouver AI Community & Meetups · BC + AI",
+      "title": "Vancouver AI Community & Meetups \u00b7 BC + AI",
       "url": "https://bc-ai.ca/communities/vancouver-ai",
       "snippet": "Join the Vancouver AI community for monthly meetups , practical events, demos, and the BC + AI archive for builders, researchers, artists, and curious people.",
       "query": "Vancouver AI agents hackathon community sponsor meetup Cognition Devin",
@@ -1110,7 +1153,7 @@
       "kind": "partner"
     },
     {
-      "title": "Exploratory lead · I'm going to be participating in the @cognition / Devin \"Agents of ...",
+      "title": "Exploratory lead \u00b7 I'm going to be participating in the @cognition / Devin \"Agents of ...",
       "url": "https://x.com/Lucaslogged/status/2072945257499803955",
       "snippet": "I'm going to be participating in the @ cognition / Devin \" Agents of Chaos\" hackathon in Vancouver this weekend. I'm still learning how to use Devin well, so I'd appreciate any advice from people who have used it seriously.",
       "query": "site:x.com Vancouver AI agents hackathon event Cognition Devin",
@@ -1120,7 +1163,7 @@
       "confidence": "exploratory"
     },
     {
-      "title": "Exploratory lead · Lucas on X: \"If you're also going to the hackathon, building with Devin ...",
+      "title": "Exploratory lead \u00b7 Lucas on X: \"If you're also going to the hackathon, building with Devin ...",
       "url": "https://x.com/Lucaslogged/status/2072945448063738080",
       "snippet": "If you're also going to the hackathon , building with Devin / Cognition AI , or working on AI agents in Vancouver , feel free to say hi. Would be great to meet more students, founders, engineers, and builders this weekend.",
       "query": "site:x.com Vancouver AI agents hackathon event Cognition Devin",
@@ -1130,7 +1173,7 @@
       "confidence": "exploratory"
     },
     {
-      "title": "Exploratory lead · We just co-hosted our first ever small hackathon for Devin. We gave all ...",
+      "title": "Exploratory lead \u00b7 We just co-hosted our first ever small hackathon for Devin. We gave all ...",
       "url": "https://x.com/cognition/status/1787331648763105558",
       "snippet": "Cognition (@ cognition ). 762 likes 18 replies. We just co-hosted our first ever small hackathon for Devin . We gave all teams early access to Devin for 24 hours. Some of the projects:",
       "query": "site:x.com Vancouver AI agents hackathon event Cognition Devin",
@@ -1140,7 +1183,7 @@
       "confidence": "exploratory"
     },
     {
-      "title": "Exploratory lead · Cognition on X: \"4. One hackathon team had Devin build & launch its own ...",
+      "title": "Exploratory lead \u00b7 Cognition on X: \"4. One hackathon team had Devin build & launch its own ...",
       "url": "https://x.com/cognition/status/1787331657558581420",
       "snippet": "Cognition @ cognition May 6, 2024 1. d3n is an AI agent orchestration framework that can spawn a fleet of Devin instances to tackle distributed problems in parallel Soham Govande @SohamGovande May 5, 2024",
       "query": "site:x.com Vancouver AI agents hackathon event Cognition Devin",
@@ -1150,9 +1193,9 @@
       "confidence": "exploratory"
     },
     {
-      "title": "Exploratory lead · Cognition (@cognition) / X",
+      "title": "Exploratory lead \u00b7 Cognition (@cognition) / X",
       "url": "https://x.com/cognition",
-      "snippet": "Cognition has raised over $3 billion at a $78 billion valuation, led by Founders Fund, General Catalyst, Lightspeed, Khosla Ventures, and Avenir. Since September, daily merged Devin PRs are up 95% and our run-rate has grown from $900M to o…",
+      "snippet": "Cognition has raised over $3 billion at a $78 billion valuation, led by Founders Fund, General Catalyst, Lightspeed, Khosla Ventures, and Avenir. Since September, daily merged Devin PRs are up 95% and our run-rate has grown from $900M to o\u2026",
       "query": "site:x.com Vancouver AI agents hackathon event Cognition Devin",
       "cached": true,
       "kind": "x",
@@ -1167,7 +1210,7 @@
       "title": "Ask Cognition to co-host or sponsor",
       "status": "pending",
       "why": "Partnerships affect money, distribution and speakers, so the agent prepares outreach for human review.",
-      "body": "Hi Cognition team — I'm organizing an AI agents hackathon event in Vancouver for roughly 120 builders and operators. Local comparable events suggest a possible fit with Cognition, Devin. Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs? I can share the one-page brief and draft run of show."
+      "body": "Hi Cognition team \u2014 I'm organizing an AI agents hackathon event in Vancouver for roughly 120 builders and operators. Local comparable events suggest a possible fit with Cognition, Devin. Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs? I can share the one-page brief and draft run of show."
     },
     {
       "id": "venue-inquiry",
@@ -1175,7 +1218,7 @@
       "title": "Check availability at Fourth floor, Unit 400",
       "status": "pending",
       "why": "A venue inquiry creates a real-world commitment thread; a human must approve the exact dates, budget ceiling and requirements.",
-      "body": "Hello — I'm exploring Fourth floor, Unit 400 for an AI agents hackathon event in Vancouver. Expected attendance is about 120. Could you share recommendations, availability in the next 6-10 weeks, rental pricing, included AV/staffing, insurance requirements, catering rules and any blackout dates?"
+      "body": "Hello \u2014 I'm exploring Fourth floor, Unit 400 for an AI agents hackathon event in Vancouver. Expected attendance is about 120. Could you share recommendations, availability in the next 6-10 weeks, rental pricing, included AV/staffing, insurance requirements, catering rules and any blackout dates?"
     },
     {
       "id": "speaker-invites",
@@ -1183,7 +1226,7 @@
       "title": "Invite speakers and demo judges",
       "status": "pending",
       "why": "Names and personalized notes are suggested from evidence, but sending reputationally sensitive messages stays human-approved.",
-      "body": "Hi — we're assembling a small speaker and judge bench for an AI agents hackathon event in Vancouver. The format is a focused demo night with practical operator lessons, not a generic panel. Would you be interested in giving a 10-minute talk or judging demos? Happy to send the brief and coordinate around your schedule."
+      "body": "Hi \u2014 we're assembling a small speaker and judge bench for an AI agents hackathon event in Vancouver. The format is a focused demo night with practical operator lessons, not a generic panel. Would you be interested in giving a 10-minute talk or judging demos? Happy to send the brief and coordinate around your schedule."
     }
   ],
   "audit": [],
@@ -1245,69 +1288,69 @@
   "agent_trace": [
     {
       "step": "Understand brief",
-      "detail": "City=Vancouver; theme=AI agents hackathon; collaborators=Cognition, Devin; audience≈120",
+      "detail": "City=Vancouver; theme=AI agents hackathon; collaborators=Cognition, Devin; audience\u2248120",
       "status": "done",
-      "at": "2026-12-05T18:39:40.204283+00:00"
+      "at": "2026-12-05T18:53:13.723986+00:00"
     },
     {
       "step": "Search Luma city events",
       "detail": "Parsed 15 public events from https://luma.com/vancouver",
       "status": "done",
-      "at": "2026-12-05T18:39:40.417965+00:00"
+      "at": "2026-12-05T18:53:14.114522+00:00"
     },
     {
       "step": "Enrich Luma event details",
       "detail": "Enriched 7 events of 15 city events with host and attendance details",
       "status": "done",
-      "at": "2026-12-05T18:39:41.064331+00:00"
+      "at": "2026-12-05T18:53:14.899612+00:00"
     },
     {
       "step": "Resolve Cognition Luma calendar",
       "detail": "Resolved Cognition",
       "status": "done",
-      "at": "2026-12-05T18:39:41.191016+00:00"
+      "at": "2026-12-05T18:53:15.252178+00:00"
     },
     {
       "step": "Read Cognition past calendar events",
       "detail": "Added 1 past event from Cognition",
       "status": "done",
-      "at": "2026-12-05T18:39:41.341534+00:00"
+      "at": "2026-12-05T18:53:15.388668+00:00"
     },
     {
       "step": "Resolve Devin Luma calendar",
       "detail": "Resolved Devin Events Calendar",
       "status": "done",
-      "at": "2026-12-05T18:39:41.558619+00:00"
+      "at": "2026-12-05T18:53:15.573777+00:00"
     },
     {
       "step": "Read Devin past calendar events",
       "detail": "Added 25 past events from Devin Events Calendar",
       "status": "done",
-      "at": "2026-12-05T18:39:41.723079+00:00"
+      "at": "2026-12-05T18:53:15.718302+00:00"
     },
     {
       "step": "Search web resources",
       "detail": "Collected 15 web results",
       "status": "fallback",
-      "at": "2026-12-05T18:39:42.348578+00:00"
+      "at": "2026-12-05T18:53:16.408345+00:00"
     },
     {
       "step": "Search X resources",
       "detail": "Collected 5 exploratory X results and 50 known host handles",
       "status": "fallback",
-      "at": "2026-12-05T18:39:42.348595+00:00"
+      "at": "2026-12-05T18:53:16.408362+00:00"
     },
     {
       "step": "Rank venues",
       "detail": "Ranked 6 venue candidates using observed attendance, local evidence and fit",
       "status": "done",
-      "at": "2026-12-05T18:39:42.349058+00:00"
+      "at": "2026-12-05T18:53:16.409011+00:00"
     },
     {
       "step": "Map partner graph",
-      "detail": "Identified 6 collaborator/community targets",
+      "detail": "Identified 8 collaborator/community targets",
       "status": "done",
-      "at": "2026-12-05T18:39:42.349211+00:00"
+      "at": "2026-12-05T18:53:16.409853+00:00"
     }
   ],
   "demo_pitch": {
@@ -1315,6 +1358,5 @@
     "agentic": "Plans, calls Luma/web connectors, ranks venues and partners, drafts outreach, decides when human approval is required, and degrades safely when sources fail.",
     "innovation": "Uses the local event graph as institutional memory: what worked before becomes the starting point for the next event."
   },
-  "duration_ms": 2145,
-  "sample_from_saved_run": true
+  "duration_ms": 2687
 }
