@@ -377,9 +377,20 @@ def parse_luma_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], d
     return [], {"places": places}
 
 
+def normalize_luma_city_slug(city: str) -> str:
+    city_input = str(city).strip()
+    candidate_url = city_input if re.match(r"^[a-z][a-z0-9+.-]*://", city_input, re.IGNORECASE) else f"https://{city_input}"
+    parsed_url = urlparse(candidate_url)
+    if (parsed_url.hostname or "").lower() in {"luma.com", "www.luma.com", "lu.ma", "www.lu.ma"}:
+        path_parts = parsed_url.path.strip("/").split("/", 1)
+        if path_parts and path_parts[0]:
+            city_input = unquote(path_parts[0])
+    normalized_slug = normalize_slug(city_input)
+    return LUMA_CITY_ALIASES.get(normalized_slug, normalized_slug)
+
+
 def fetch_luma_city(city: str) -> dict[str, Any]:
-    normalized_slug = normalize_slug(city)
-    slug = LUMA_CITY_ALIASES.get(normalized_slug, normalized_slug)
+    slug = normalize_luma_city_slug(city)
     errors: list[str] = []
     place = None
     events: list[dict[str, Any]] = []

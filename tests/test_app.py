@@ -499,6 +499,17 @@ class AppTests(unittest.TestCase):
         self.assertEqual(http_get.call_args.args[0], "https://luma.com/sf")
         self.assertEqual(result["url"], "https://luma.com/sf")
 
+    def test_luma_city_urls_extract_the_discovery_slug(self):
+        for city_input in ("https://luma.com/vancouver?ref=example", "lu.ma/vancouver/"):
+            with self.subTest(city_input=city_input):
+                with patch("app.api_json", return_value=(None, "place unavailable", "failed")) as api_json:
+                    with patch("app.http_get", return_value=SimpleNamespace(status_code=200, text="")) as http_get:
+                        result = app.fetch_luma_city(city_input)
+
+                self.assertEqual(api_json.call_args.args[1], {"slug": "vancouver"})
+                self.assertEqual(http_get.call_args.args[0], "https://luma.com/vancouver")
+                self.assertEqual(result["url"], "https://luma.com/vancouver")
+
     def test_articles_and_count_labels_use_singular_and_sound(self):
         self.assertEqual(app.indefinite_article("AI agents hackathon"), "an")
         self.assertEqual(app.indefinite_article("hour-long workshop"), "an")
