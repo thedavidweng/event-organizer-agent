@@ -1005,6 +1005,8 @@ class AppTests(unittest.TestCase):
             "Toronto AI hackathon with Cognition, Devin": {"city": "Toronto", "theme": "AI hackathon", "companies": "Cognition, Devin"},
             "Plan a workshop in Python in Toronto with Cognition": {"city": "Toronto", "theme": "workshop in Python", "companies": "Cognition"},
             "Plan a workshop with Q&A in Seattle": {"city": "Seattle", "theme": "workshop with Q&A", "companies": ""},
+            "Python workshop in Seattle with demos and Q&A": {"city": "Seattle", "theme": "Python workshop with demos and Q&A", "companies": ""},
+            "Plan a Python workshop with demos and Q&A in Seattle": {"city": "Seattle", "theme": "Python workshop with demos and Q&A", "companies": ""},
             "Plan an AI hackathon in Seattle with women in ai": {"city": "Seattle", "theme": "AI hackathon", "companies": "women in ai"},
             "Plan a workshop in Seattle with Code With Klossy": {"city": "Seattle", "theme": "workshop", "companies": "Code With Klossy"},
         }

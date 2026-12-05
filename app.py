@@ -1545,6 +1545,36 @@ def parse_message_brief(text: str) -> dict[str, Any]:
             return {"city": city, "theme": theme_text, "companies": companies}
         return {"city": city or "Vancouver", "theme": text or "AI agents hackathon", "companies": companies}
 
+    activity_terms = {
+        "demo",
+        "demos",
+        "food",
+        "pizza",
+        "workshop",
+        "workshops",
+        "talk",
+        "talks",
+        "networking",
+        "panel",
+        "panels",
+        "mentor",
+        "mentors",
+    }
+    known_org_tokens = {"ai", "anthropic", "aws", "cognition", "devin", "google", "meta", "microsoft", "nvidia", "openai", "vercel"}
+
+    def looks_like_org_list(value: str) -> bool:
+        if not value.strip() or re.search(r"\bq\s*&\s*a\b", value, re.IGNORECASE):
+            return False
+        tokens = set(re.findall(r"[a-z0-9]+", value.casefold()))
+        if tokens & activity_terms:
+            return False
+        items = [item.strip() for item in re.split(r"[,;]+", value) if item.strip()]
+        return all(
+            item[0].isupper()
+            or bool(set(re.findall(r"[a-z0-9]+", item.casefold())) & known_org_tokens)
+            for item in items
+        )
+
     location_markers = list(re.finditer(r"\s+in\s+", text, re.IGNORECASE))
     with_matches = list(re.finditer(r"\s+with\s+", text, re.IGNORECASE))
     companies = ""
@@ -1558,13 +1588,15 @@ def parse_message_brief(text: str) -> dict[str, Any]:
         None,
     )
     if delimiter_match:
-        companies = re.sub(r"[.!?]+$", "", text[delimiter_match.end() :].strip())
-        core = text[: delimiter_match.start()].strip()
+        trailing_text = text[delimiter_match.end() :].strip()
+        if looks_like_org_list(trailing_text):
+            companies = re.sub(r"[.!?]+$", "", trailing_text)
+            core = text[: delimiter_match.start()].strip()
     elif with_matches:
         with_match = with_matches[-1]
         trailing_text = text[with_match.end() :].strip()
         trailing_has_location = re.search(r"\s+in\s+[^,.;]+\s*[.!?]?$", trailing_text, re.IGNORECASE)
-        if trailing_text and not trailing_has_location and ("," in trailing_text or ";" in trailing_text or trailing_text[:1].isupper()):
+        if not trailing_has_location and looks_like_org_list(trailing_text):
             companies = re.sub(r"[.!?]+$", "", trailing_text)
             core = text[: with_match.start()].strip()
     location_markers = list(re.finditer(r"\s+in\s+", core, re.IGNORECASE))
@@ -1580,6 +1612,12 @@ def parse_message_brief(text: str) -> dict[str, Any]:
     if location_markers:
         location_match = location_markers[-1]
         candidate = core[location_match.end() :]
+        city_with_match = re.search(r"\s+with\s+", candidate, re.IGNORECASE)
+        if city_with_match:
+            city_candidate = candidate[: city_with_match.start()].strip()
+            if city_candidate and len(city_candidate) <= 80 and not re.search(r"[,;]", city_candidate):
+                theme_text = f"{core[: location_match.start()].strip()} {candidate[city_with_match.start() :].strip()}".strip()
+                return finish(city_candidate, theme_text, companies)
         candidate_core = re.sub(r"[.!?]+$", "", candidate.strip())
         if candidate_core and len(candidate_core) <= 80 and not re.search(r"[,;]", candidate_core):
             return finish(candidate_core, core[: location_match.start()], companies)
