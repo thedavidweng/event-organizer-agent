@@ -1,0 +1,5 @@
+beautifulsoup4>=4.12,<5
+cryptography>=41
+requests>=2.31,<3
+starlette>=0.37,<2
+uvicorn>=0.27,<1
