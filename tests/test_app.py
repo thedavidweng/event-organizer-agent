@@ -911,6 +911,38 @@ class AppTests(unittest.TestCase):
         self.assertTrue(plan["approvals"][0]["title"].startswith("Verify and ask"))
         self.assertIn("couldn't verify your public event footprint", plan["approvals"][0]["body"])
 
+    def test_public_calendar_does_not_imply_a_confirmed_cohost(self):
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            stack.enter_context(
+                patch(
+                    "app.fetch_company_calendar",
+                    side_effect=lambda company: (
+                        {"api_id": "cal-cognition", "name": "Cognition calendar", "lookup_state": "live"},
+                        [],
+                    )
+                    if company == "Cognition"
+                    else (None, ["not found"]),
+                )
+            )
+            plan = app.create_plan(
+                {
+                    "city": "Vancouver",
+                    "theme": "AI agents",
+                    "companies": "Cognition, UnknownCo",
+                    "attendees": 100,
+                }
+            )
+
+        concept = plan["summary"]["concept"]
+        self.assertIn("Cognition has a public Luma calendar (not a confirmed co-host)", concept)
+        self.assertIn("UnknownCo is still unverified", concept)
+        self.assertNotIn("verified collaborator", concept)
+        self.assertNotIn("co-created with", concept)
+        unknown_partner = next(item for item in plan["partners"] if item["name"] == "UnknownCo")
+        self.assertEqual(unknown_partner["type"], "Requested collaborator · unverified")
+
     def test_sparse_brief_discloses_backend_defaults(self):
         with ExitStack() as stack:
             for mocked in offline_plan_patches():

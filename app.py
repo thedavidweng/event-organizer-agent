@@ -1342,24 +1342,26 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
     )
     best_event = local_events[0] if local_events else None
     best_venue = venues[0] if venues else None
-    verified_list = [company for company in companies if company in resolved_companies]
+    public_calendar_companies = [company for company in companies if company in resolved_companies]
     unverified_list = [company for company in companies if company in unverified_companies]
     if not companies:
         collaborator_phrase = "with local ecosystem partners still to be identified"
-    elif unverified_list and not verified_list:
+    elif unverified_list and not public_calendar_companies:
         collaborator_phrase = f"with requested collaborator {', '.join(unverified_list)} still unverified"
-    elif unverified_list:
-        collaborator_phrase = (
-            f"co-created with verified collaborator {', '.join(verified_list)}, "
-            f"while {', '.join(unverified_list)} remains unverified"
-        )
     else:
-        collaborator_phrase = f"co-created with {', '.join(verified_list)}"
+        collaborator_phrase = "with partner research described below"
     concept = (
         f"A {attendees}-person {theme} gathering in {city}, {collaborator_phrase}, grounded in comparable local event formats."
         if local_events
         else f"A {attendees}-person {theme} gathering in {city}, {collaborator_phrase}, developed from the brief because no local comparable events were found in this run."
     )
+    partner_claims = [
+        f"{company} has a public Luma calendar (not a confirmed co-host)"
+        for company in public_calendar_companies
+    ]
+    partner_claims.extend(f"{company} is still unverified" for company in unverified_list)
+    if partner_claims:
+        concept += " Partner research: " + "; ".join(partner_claims) + "."
     if city_unverified:
         concept += f" “{city}” could not be verified as a public Luma city, so the location evidence needs manual confirmation."
     if best_event:
