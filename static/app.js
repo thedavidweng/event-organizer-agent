@@ -413,7 +413,18 @@ document.querySelector("#approval-list").addEventListener("input", (event) => {
 });
 
 document.querySelectorAll("[data-scroll-to-form]").forEach((button) => {
-  button.addEventListener("click", () => form.scrollIntoView({ behavior: "smooth", block: "start" }));
+  button.addEventListener("click", () => {
+    if (button.dataset.scrollToForm === "edit" && currentPlan) {
+      const input = currentPlan.input || {};
+      form.elements.namedItem("city").value = input.city || "";
+      form.elements.namedItem("theme").value = input.theme || "";
+      form.elements.namedItem("companies").value = Array.isArray(input.companies)
+        ? input.companies.join(", ")
+        : input.companies || "";
+      form.elements.namedItem("attendees").value = input.attendees || "";
+    }
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 });
 
 document.querySelector("#sample-plan-button").addEventListener("click", async () => {
