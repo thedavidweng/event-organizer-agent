@@ -2,6 +2,7 @@ import base64
 import difflib
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -43,7 +44,11 @@ REQUEST_TIMEOUT = 8
 PLAN_RATE_LIMIT = 8
 PLAN_RATE_WINDOW_SECONDS = 600
 _PLAN_REQUESTS_BY_IP: dict[str, list[float]] = {}
-PLAN_LOCK = threading.Lock()
+PLAN_LOCK = threading.RLock()
+BLOB_API_URL = "https://vercel.com/api/blob/"
+BLOB_API_VERSION = "13"
+BLOB_CACHE_MAX_AGE = 60
+logger = logging.getLogger(__name__)
 LUMA_CITY_ALIASES = {
     "san-francisco": "sf",
     "sanfrancisco": "sf",
@@ -150,26 +155,128 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def read_plans() -> dict[str, Any]:
+def _read_local_plans() -> dict[str, Any]:
     if not PLANS_FILE.exists():
         return {}
     try:
-        return json.loads(PLANS_FILE.read_text())
+        plans = json.loads(PLANS_FILE.read_text())
+        return plans if isinstance(plans, dict) else {}
     except Exception:
         return {}
 
 
-def write_plans(plans: dict[str, Any]) -> None:
+def _write_local_plans(plans: dict[str, Any]) -> None:
     tmp = PLANS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(plans, indent=2))
+    tmp.write_text(json.dumps(plans, indent=2, ensure_ascii=False))
     os.replace(tmp, PLANS_FILE)
 
 
-def save_plan(plan: dict[str, Any]) -> None:
+def _blob_headers(token: str) -> dict[str, str]:
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "x-api-version": BLOB_API_VERSION,
+        "x-api-blob-request-id": uuid.uuid4().hex,
+        "x-api-blob-request-attempt": "1",
+    }
+    token_parts = token.split("_")
+    if len(token_parts) > 3 and token_parts[:3] == ["vercel", "blob", "rw"]:
+        headers["x-vercel-blob-store-id"] = token_parts[3]
+    return headers
+
+
+def _blob_put_plan(plan_id: str, plan: dict[str, Any], token: str) -> None:
+    pathname = f"plans/{plan_id}.json"
+    headers = {
+        **_blob_headers(token),
+        "Content-Type": "application/json",
+        "x-content-type": "application/json",
+        "x-vercel-blob-access": "private",
+        "x-add-random-suffix": "0",
+        "x-allow-overwrite": "1",
+        "x-cache-control-max-age": str(BLOB_CACHE_MAX_AGE),
+    }
+    response = requests.put(
+        BLOB_API_URL,
+        params={"pathname": pathname},
+        data=json.dumps(plan, ensure_ascii=False),
+        headers=headers,
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+
+
+def _blob_load_plan(plan_id: str, token: str) -> dict[str, Any] | None:
+    pathname = f"plans/{plan_id}.json"
+    headers = _blob_headers(token)
+    response = requests.get(
+        BLOB_API_URL,
+        params={"prefix": pathname},
+        headers=headers,
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+    blobs = response.json().get("blobs", [])
+    blob = next((item for item in blobs if item.get("pathname") == pathname), None)
+    blob_url = blob.get("url") if isinstance(blob, dict) else None
+    if not blob_url:
+        return None
+
+    response = requests.get(
+        blob_url,
+        params={"cacheBust": uuid.uuid4().hex},
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+    plan = response.json()
+    return plan if isinstance(plan, dict) else None
+
+
+def load_plan(plan_id: str) -> dict[str, Any] | None:
     with PLAN_LOCK:
-        plans = read_plans()
-        plans[plan["id"]] = plan
-        write_plans(plans)
+        plans = _read_local_plans()
+        plan = plans.get(plan_id)
+        if isinstance(plan, dict):
+            return plan
+
+        token = os.environ.get("BLOB_READ_WRITE_TOKEN")
+        if not token:
+            return None
+        try:
+            plan = _blob_load_plan(plan_id, token)
+        except Exception as exc:
+            logger.warning("Vercel Blob read failed for plan %s: %s", plan_id, exc)
+            return None
+        if plan is None:
+            return None
+        plans[plan_id] = plan
+        try:
+            _write_local_plans(plans)
+        except Exception as exc:
+            logger.warning("Local plan cache write failed for plan %s: %s", plan_id, exc)
+        return plan
+
+
+def store_plan(plan: dict[str, Any]) -> None:
+    stored_plan = dict(plan)
+    raw_token = stored_plan.get("edit_token")
+    if raw_token and not stored_plan.get("edit_token_hash"):
+        stored_plan["edit_token_hash"] = hashlib.sha256(str(raw_token).encode()).hexdigest()
+    stored_plan.pop("edit_token", None)
+    plan_id = stored_plan["id"]
+
+    with PLAN_LOCK:
+        plans = _read_local_plans()
+        plans[plan_id] = stored_plan
+        _write_local_plans(plans)
+
+        token = os.environ.get("BLOB_READ_WRITE_TOKEN")
+        if not token:
+            return
+        try:
+            _blob_put_plan(plan_id, stored_plan, token)
+        except Exception as exc:
+            logger.warning("Vercel Blob write failed for plan %s: %s", plan_id, exc)
 
 
 def seed_cache_if_needed() -> None:
@@ -1416,7 +1523,7 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
         },
         "duration_ms": int((time.time() - started) * 1000),
     }
-    save_plan(plan)
+    store_plan(plan)
     return plan
 
 
@@ -1451,10 +1558,12 @@ async def api_plan(request):
 
 async def api_get_plan(request):
     plan_id = request.path_params["plan_id"]
-    plan = read_plans().get(plan_id)
+    plan = load_plan(plan_id)
     if not plan:
         return JSONResponse({"error": "Plan not found"}, status_code=404)
-    return JSONResponse({key: value for key, value in plan.items() if key != "edit_token"})
+    return JSONResponse(
+        {key: value for key, value in plan.items() if key not in {"edit_token", "edit_token_hash"}}
+    )
 
 
 async def api_decision(request):
@@ -1468,14 +1577,20 @@ async def api_decision(request):
     if decision not in {"approved", "rejected", "edited"}:
         return JSONResponse({"error": "Decision must be approved, rejected or edited"}, status_code=400)
     with PLAN_LOCK:
-        plans = read_plans()
-        plan = plans.get(plan_id)
+        plan = load_plan(plan_id)
         if not plan:
             return JSONResponse({"error": "Plan not found"}, status_code=404)
         edit_token = payload.get("edit_token") or request.headers.get("X-Edit-Token")
         if not edit_token:
             return JSONResponse({"error": "Open this plan from the organizer's device to approve changes"}, status_code=401)
-        if not plan.get("edit_token") or not secrets.compare_digest(str(edit_token), str(plan["edit_token"])):
+        stored_hash = plan.get("edit_token_hash")
+        if stored_hash:
+            provided_hash = hashlib.sha256(str(edit_token).encode()).hexdigest()
+            token_matches = secrets.compare_digest(str(stored_hash), provided_hash)
+        else:
+            legacy_token = plan.get("edit_token")
+            token_matches = bool(legacy_token) and secrets.compare_digest(str(edit_token), str(legacy_token))
+        if not token_matches:
             return JSONResponse({"error": "This plan's edit token is not valid"}, status_code=403)
         found = None
         for item in plan.get("approvals", []):
@@ -1515,7 +1630,7 @@ async def api_decision(request):
         if decision in {"approved", "edited"}:
             audit_entry["body"] = found.get("body", "")
         plan.setdefault("audit", []).append(audit_entry)
-        write_plans(plans)
+        store_plan(plan)
         return JSONResponse({"ok": True, "approval": found, "plan_id": plan_id})
 
 

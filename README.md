@@ -15,7 +15,12 @@ Organizers often start from a blank page and scattered tabs. This app turns publ
 - **Web and X connectors** search DuckDuckGo HTML by default; when `X_BEARER_TOKEN` is configured, the X API recent-search endpoint is used instead.
 - **Planning layer** scores comparable events, deduplicates partner-calendar evidence, ranks venues, builds a partner graph, and drafts outreach, a runbook, and a failure playbook.
 - **Static showroom UI** in `static/` is plain HTML, CSS, and JavaScript with no build step.
-- **Persistent storage** uses `../event-organizer-agent-data/plans.json` and `../event-organizer-agent-data/cache/` by default. Set `EVENT_AGENT_DATA` to change the location.
+- **Plan storage** writes each plan and its audit log to private Vercel Blob at `plans/<id>.json` when `BLOB_READ_WRITE_TOKEN` is configured. The app also keeps an atomic local `plans.json` copy under `EVENT_AGENT_DATA` (default: `../event-organizer-agent-data/`) and reads it before falling back to Blob. Without a Blob token, plans use the local file only.
+- **Research cache** uses `../event-organizer-agent-data/cache/` by default. Set `EVENT_AGENT_DATA` to change the local plan and cache directory.
+
+## Known limitation
+
+On Vercel, `/tmp` is instance-local. If `BLOB_READ_WRITE_TOKEN` is not configured, or a Blob write fails, the current instance can continue using its local plan copy, but a later instance cannot recover an update that never reached Blob. Configure the token for production and preview to make plan and audit history durable across instance recycling.
 
 ## Fallback ladder
 
@@ -49,6 +54,7 @@ Open <http://localhost:8000>. Submit a city, theme, collaborators, and attendee 
 
 - `X_BEARER_TOKEN`: enables live X API recent search. Without it, X resources are exploratory web-search results.
 - `EVENT_AGENT_DATA`: override the persistent data/cache directory.
+- `BLOB_READ_WRITE_TOKEN`: enables private Vercel Blob storage for durable plan and audit records.
 - `KEIKI_API_KEY`: Keiki developer API key with `messaging:write` scope and access to the connected line, used only for replies to verified inbound turns.
 
 ### Keiki/Eve message webhook
@@ -67,7 +73,7 @@ The response includes `reply`, `plan_id`, and `plan_url`.
 
 ## Tests
 
-The tests use `unittest` and stub all external network calls:
+The tests use `unittest` and stub all external network calls, including Blob persistence:
 
 ```bash
 python3 -m unittest discover -s tests -v
