@@ -17,6 +17,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from bs4 import BeautifulSoup
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import FileResponse, JSONResponse
@@ -1062,7 +1063,7 @@ async def api_plan(request):
     if not allow_plan_request(request):
         return rate_limit_response()
     try:
-        plan = create_plan(payload)
+        plan = await run_in_threadpool(create_plan, payload)
         return JSONResponse(plan)
     except Exception as exc:
         return JSONResponse(
@@ -1282,10 +1283,11 @@ async def handle_keiki_turn(request, payload: dict[str, Any], turn_token: str):
         return JSONResponse({"error": "Keiki messaging is not configured"}, status_code=503)
 
     try:
-        plan = create_plan(parse_message_brief(text))
+        plan = await run_in_threadpool(create_plan, parse_message_brief(text))
         plan_url = str(request.url_for("get_plan", plan_id=plan["id"]))
         reply = f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {plan_url}"
-        send_response = requests.post(
+        send_response = await run_in_threadpool(
+            requests.post,
             "https://onkeiki.com/api/v1/developer/messaging/messages",
             json={"target": {"conversationId": conversation_id}, "text": reply},
             headers={
@@ -1295,13 +1297,17 @@ async def handle_keiki_turn(request, payload: dict[str, Any], turn_token: str):
             timeout=REQUEST_TIMEOUT,
         )
         if not 200 <= send_response.status_code < 300:
-            complete_keiki_turn(complete_url, turn_token, "failed", "Keiki message delivery failed")
+            await run_in_threadpool(
+                complete_keiki_turn, complete_url, turn_token, "failed", "Keiki message delivery failed"
+            )
             return JSONResponse({"error": "Keiki message delivery failed"}, status_code=502)
-        if not complete_keiki_turn(complete_url, turn_token, "completed"):
+        if not await run_in_threadpool(complete_keiki_turn, complete_url, turn_token, "completed"):
             return JSONResponse({"error": "Keiki turn completion failed"}, status_code=502)
         return JSONResponse({"ok": True, "plan_id": plan["id"], "plan_url": plan_url})
     except Exception:
-        complete_keiki_turn(complete_url, turn_token, "failed", "Event plan generation failed")
+        await run_in_threadpool(
+            complete_keiki_turn, complete_url, turn_token, "failed", "Event plan generation failed"
+        )
         return JSONResponse({"error": "Event plan generation failed"}, status_code=500)
 
 
@@ -1315,7 +1321,8 @@ async def api_message(request):
         return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
     if payload.get("type") == "keiki.turn":
         turn_token = request.headers.get("Keiki-Turn-Token")
-        verified = verify_keiki_signature(
+        verified = await run_in_threadpool(
+            verify_keiki_signature,
             raw_body,
             request.headers.get("Keiki-Signature-Ed25519"),
             turn_token,
@@ -1330,7 +1337,7 @@ async def api_message(request):
         return JSONResponse({"error": "text is required"}, status_code=400)
     if not allow_plan_request(request):
         return rate_limit_response()
-    plan = create_plan(parse_message_brief(text))
+    plan = await run_in_threadpool(create_plan, parse_message_brief(text))
     plan_url = str(request.url_for("get_plan", plan_id=plan["id"]))
     return JSONResponse(
         {
