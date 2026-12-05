@@ -542,7 +542,14 @@ def score_events(events: list[dict[str, Any]], theme: str, companies: list[str])
     return sorted(scored, key=lambda x: (x["score"], x.get("guest_count", 0)), reverse=True)
 
 
-def select_comparable_events(events: list[dict[str, Any]], companies: list[str], limit: int = 8) -> list[dict[str, Any]]:
+def select_comparable_events(
+    events: list[dict[str, Any]],
+    companies: list[str],
+    limit: int = 8,
+    city: str | None = None,
+) -> list[dict[str, Any]]:
+    if city:
+        events = [event for event in events if event_matches_city(event, city)]
     selected = list(events[:limit])
     selected_ids = {str(event.get("id")) for event in selected}
     for company in companies:
@@ -786,6 +793,16 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
             "confidence": "high",
         }
     for event in events[:10]:
+        source = event.get("source", "")
+        if source.startswith("partner calendar: ") and not event_matches_city(event, city):
+            company = source.removeprefix("partner calendar: ").strip()
+            partner = partners.get(dedupe_key(company))
+            event_name = event.get("name")
+            if partner and event_name:
+                line = f"Format evidence: {event_name}"
+                if line not in partner["evidence"]:
+                    partner["evidence"].append(line)
+            continue
         for name in [event.get("calendar_name", "")]:
             if not name or len(name) < 3:
                 continue
@@ -1053,7 +1070,7 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
             "best_comparable": best_event,
             "confidence": "medium" if parsed_events or resources else "low",
         },
-        "events": select_comparable_events(parsed_events, companies),
+        "events": select_comparable_events(parsed_events, companies, city=city),
         "luma_rungs": luma.get("rungs", []),
         "venues": venues,
         "partners": partners,

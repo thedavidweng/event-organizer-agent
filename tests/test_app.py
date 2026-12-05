@@ -296,16 +296,38 @@ class AppTests(unittest.TestCase):
                 "city": "San Francisco",
                 "venue": "The Pearl",
                 "address": "601 19th St, San Francisco, CA",
+                "host_profiles": [{"name": "Bay Area Organizer", "handle": "bayhost"}],
                 "guest_count": 500,
+                "start_at": "2024-03-15T18:00:00Z",
+            },
+            {
+                "id": "rio-partner-event",
+                "name": "Devin Meetup Rio de Janeiro",
+                "source": "partner calendar: Devin",
+                "city": "Rio de Janeiro",
+                "venue": "Rio Hub",
+                "address": "Rua Example, Rio de Janeiro, Brazil",
+                "host_profiles": [{"name": "Rio Community Organizer", "handle": "riohost"}],
+                "guest_count": 300,
                 "start_at": "2024-03-15T18:00:00Z",
             },
         ]
 
         venues = app.derive_venues(events, "Vancouver", 120, "AI agents", ["Cognition"])
+        partners = app.recommend_partners(events, [], ["Cognition", "Devin"], "Vancouver")
+        visible_events = app.select_comparable_events(events, ["Cognition", "Devin"], city="Vancouver")
 
         self.assertTrue(venues)
         self.assertFalse(any("San Francisco" in venue.get("address", "") for venue in venues))
         self.assertFalse(any(venue.get("name") == "The Pearl" for venue in venues))
+        self.assertEqual([partner["name"] for partner in partners], ["Cognition", "Devin"])
+        self.assertTrue(
+            any("Format evidence: Cognition San Francisco Meetup" in item for item in partners[0]["evidence"])
+        )
+        self.assertTrue(any("Format evidence: Devin Meetup Rio de Janeiro" in item for item in partners[1]["evidence"]))
+        self.assertNotIn("Bay Area Organizer", [partner["name"] for partner in partners])
+        self.assertNotIn("Rio Community Organizer", [partner["name"] for partner in partners])
+        self.assertEqual([event["id"] for event in visible_events], ["local-event"])
 
     def test_future_events_do_not_count_as_observed_attendance(self):
         future_start = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
