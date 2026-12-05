@@ -229,9 +229,13 @@ function approvalLabel(approval) {
   return approval.status || "pending";
 }
 
-function renderApprovals(approvals = []) {
-  const editToken = currentPlan ? getEditToken(currentPlan.id) : "";
-  document.querySelector("#approval-access-note").classList.toggle("hidden", Boolean(editToken));
+function renderApprovals(approvals = [], options = {}) {
+  const editToken = !options.restored && currentPlan ? getEditToken(currentPlan.id) : "";
+  const accessNote = document.querySelector("#approval-access-note");
+  accessNote.textContent = options.restored
+    ? "Restored copy from this device — decisions are unavailable because the server no longer has this plan."
+    : "View-only link — open from the organizer's device to approve.";
+  accessNote.classList.toggle("hidden", Boolean(editToken));
   document.querySelector("#approval-list").innerHTML = approvals.length
     ? approvals.map((approval) => {
       const terminal = ["approved — ready to send", "approved", "rejected"].includes(approval.status);
@@ -292,7 +296,11 @@ function renderPlan(plan, options = {}) {
   const planLink = document.querySelector("#plan-id");
   planLink.textContent = `Saved plan · ${plan.id}`;
   planLink.href = `/plan/${encodeURIComponent(plan.id)}`;
-  document.querySelector("#restore-note").classList.toggle("hidden", !options.restored);
+  const restoreNote = document.querySelector("#restore-note");
+  restoreNote.textContent = options.restored
+    ? "Restored copy from this device — decisions are unavailable because the server no longer has this plan."
+    : "Restored from this device.";
+  restoreNote.classList.toggle("hidden", !options.restored);
   document.querySelector("#sample-note").classList.toggle("hidden", !options.sample && !plan.sample_from_saved_run);
   document.querySelector("#concept-title").textContent = plan.input.theme;
   document.querySelector("#concept-text").textContent = plan.summary.concept;
@@ -303,7 +311,7 @@ function renderPlan(plan, options = {}) {
   renderVenues(plan.venues);
   renderPartners(plan.partners);
   renderResources(plan.resources);
-  renderApprovals(plan.approvals);
+  renderApprovals(plan.approvals, options);
   renderRunbook(plan.runbook);
   renderFailures(plan.failure_playbook);
   renderAudit(plan.audit);
