@@ -236,29 +236,41 @@ class AppTests(unittest.TestCase):
             app.write_plans({plan["id"]: plan})
 
             class Request:
-                def __init__(self, payload):
+                def __init__(self, payload, headers=None):
                     self.payload = payload
+                    self.headers = headers or {}
 
                 async def json(self):
                     return self.payload
 
+            decision_payload = {
+                "plan_id": plan["id"],
+                "item_id": plan["approvals"][0]["id"],
+                "decision": "approved",
+            }
+            missing_token = asyncio.run(app.api_decision(Request(decision_payload)))
+            wrong_token = asyncio.run(app.api_decision(Request({**decision_payload, "edit_token": "wrong"})))
             approved = asyncio.run(
                 app.api_decision(
                     Request(
-                        {
-                            "plan_id": plan["id"],
-                            "item_id": plan["approvals"][0]["id"],
-                            "decision": "approved",
-                        }
+                        {**decision_payload, "edit_token": plan["edit_token"]}
                     )
                 )
             )
             approved_body = json.loads(approved.body)
+            self.assertEqual(missing_token.status_code, 401)
+            self.assertEqual(wrong_token.status_code, 403)
             self.assertEqual(approved.status_code, 200)
             self.assertEqual(approved_body["approval"]["status"], "approved — ready to send")
             saved = app.read_plans()[plan["id"]]
             self.assertEqual(saved["audit"][-1]["action"], "approved")
             self.assertIn("no message was sent", saved["audit"][-1]["note"])
+
+            class GetPlanRequest:
+                path_params = {"plan_id": plan["id"]}
+
+            public_plan = asyncio.run(app.api_get_plan(GetPlanRequest()))
+            self.assertNotIn("edit_token", json.loads(public_plan.body))
 
             rejected_sent = asyncio.run(
                 app.api_decision(
@@ -266,9 +278,9 @@ class AppTests(unittest.TestCase):
                         {
                             "plan_id": plan["id"],
                             "item_id": plan["approvals"][0]["id"],
-                            "decision": "sent",
-                        }
-                    )
+                        "decision": "sent",
+                    }
+                )
                 )
             )
             self.assertEqual(rejected_sent.status_code, 400)

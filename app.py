@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import time
 import uuid
@@ -986,6 +987,7 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
         concept += f" Closest observed comparable: {best_event['name']}."
     plan = {
         "id": uuid.uuid4().hex[:10],
+        "edit_token": secrets.token_urlsafe(16),
         "created_at": utc_now(),
         "input": {"city": city, "theme": theme, "companies": companies, "attendees": attendees},
         "summary": {
@@ -1045,7 +1047,7 @@ async def api_get_plan(request):
     plan = read_plans().get(plan_id)
     if not plan:
         return JSONResponse({"error": "Plan not found"}, status_code=404)
-    return JSONResponse(plan)
+    return JSONResponse({key: value for key, value in plan.items() if key != "edit_token"})
 
 
 async def api_decision(request):
@@ -1062,6 +1064,11 @@ async def api_decision(request):
     plan = plans.get(plan_id)
     if not plan:
         return JSONResponse({"error": "Plan not found"}, status_code=404)
+    edit_token = payload.get("edit_token") or request.headers.get("X-Edit-Token")
+    if not edit_token:
+        return JSONResponse({"error": "Open this plan from the organizer's device to approve changes"}, status_code=401)
+    if not plan.get("edit_token") or not secrets.compare_digest(str(edit_token), str(plan["edit_token"])):
+        return JSONResponse({"error": "This plan's edit token is not valid"}, status_code=403)
     found = None
     for item in plan.get("approvals", []):
         if item.get("id") == item_id:

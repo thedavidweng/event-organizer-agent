@@ -3,6 +3,32 @@ const runButton = document.querySelector("#run-button");
 const notice = document.querySelector("#notice");
 const results = document.querySelector("#results");
 let currentPlan = null;
+let currentEditPlanId = null;
+let currentEditToken = "";
+
+function editTokenKey(planId) {
+  return `event-organizer-edit-token-${planId}`;
+}
+
+function rememberEditToken(planId, token) {
+  currentEditPlanId = planId;
+  currentEditToken = token || "";
+  if (!token) return;
+  try {
+    localStorage.setItem(editTokenKey(planId), token);
+  } catch {
+    currentEditToken = token;
+  }
+}
+
+function getEditToken(planId) {
+  if (currentEditPlanId === planId && currentEditToken) return currentEditToken;
+  try {
+    return localStorage.getItem(editTokenKey(planId)) || "";
+  } catch {
+    return "";
+  }
+}
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;",
@@ -146,6 +172,8 @@ function approvalLabel(approval) {
 }
 
 function renderApprovals(approvals = []) {
+  const editToken = currentPlan ? getEditToken(currentPlan.id) : "";
+  document.querySelector("#approval-access-note").classList.toggle("hidden", Boolean(editToken));
   document.querySelector("#approval-list").innerHTML = approvals.length
     ? approvals.map((approval) => {
       const terminal = approval.status !== "pending";
@@ -153,9 +181,9 @@ function renderApprovals(approvals = []) {
         <div class="approval-card-heading"><span class="approval-kind">${escapeHtml(approval.kind || "Draft")}</span><span class="approval-status ${statusClass(approval.status)}">${escapeHtml(approvalLabel(approval))}</span></div>
         <h4>${escapeHtml(approval.title)}</h4><p class="approval-why">${escapeHtml(approval.why || "")}</p>
         <label class="sr-only" for="draft-${escapeHtml(approval.id)}">Outreach draft</label>
-        <textarea id="draft-${escapeHtml(approval.id)}" class="approval-draft" rows="5" ${terminal ? "readonly" : ""}>${escapeHtml(approval.body || "")}</textarea>
+        <textarea id="draft-${escapeHtml(approval.id)}" class="approval-draft" rows="5" ${terminal || !editToken ? "readonly" : ""}>${escapeHtml(approval.body || "")}</textarea>
         <div class="approval-actions">
-          ${terminal ? '<span class="approval-closed">Decision recorded</span>' : `
+          ${terminal ? '<span class="approval-closed">Decision recorded</span>' : !editToken ? '<span class="approval-closed">View only</span>' : `
             <button class="button-approve" data-decision="approved" type="button">Approve draft</button>
             <button class="button-edit" data-decision="edited" type="button">Save edit</button>
             <button class="button-reject" data-decision="rejected" type="button">Reject</button>`}
@@ -187,6 +215,11 @@ function renderAudit(audit = []) {
 
 function renderPlan(plan) {
   currentPlan = plan;
+  if (plan.edit_token) rememberEditToken(plan.id, plan.edit_token);
+  else {
+    currentEditPlanId = plan.id;
+    currentEditToken = getEditToken(plan.id);
+  }
   results.classList.remove("hidden");
   document.querySelector("#result-title").textContent = `${plan.input.city} event plan`;
   document.querySelector("#result-subtitle").textContent = `${plan.input.theme} · ${plan.input.attendees} expected attendees`;
@@ -236,6 +269,11 @@ form.addEventListener("submit", async (event) => {
 document.querySelector("#approval-list").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-decision]");
   if (!button || !currentPlan) return;
+  const editToken = getEditToken(currentPlan.id);
+  if (!editToken) {
+    showNotice("View-only link — open from the organizer's device to approve.", true);
+    return;
+  }
   const card = button.closest("[data-approval-id]");
   const itemId = card.dataset.approvalId;
   const decision = button.dataset.decision;
@@ -245,7 +283,7 @@ document.querySelector("#approval-list").addEventListener("click", async (event)
     const response = await fetch("/api/decision", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan_id: currentPlan.id, item_id: itemId, decision, body }),
+      body: JSON.stringify({ plan_id: currentPlan.id, item_id: itemId, decision, body, edit_token: editToken }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not record that decision.");
