@@ -377,14 +377,19 @@ def parse_luma_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], d
     return [], {"places": places}
 
 
-def normalize_luma_city_slug(city: str) -> str:
+def luma_city_input_slug(city: str) -> str | None:
     city_input = str(city).strip()
     candidate_url = city_input if re.match(r"^[a-z][a-z0-9+.-]*://", city_input, re.IGNORECASE) else f"https://{city_input}"
     parsed_url = urlparse(candidate_url)
     if (parsed_url.hostname or "").lower() in {"luma.com", "www.luma.com", "lu.ma", "www.lu.ma"}:
         path_parts = parsed_url.path.strip("/").split("/", 1)
         if path_parts and path_parts[0]:
-            city_input = unquote(path_parts[0])
+            return unquote(path_parts[0])
+    return None
+
+
+def normalize_luma_city_slug(city: str) -> str:
+    city_input = luma_city_input_slug(city) or str(city).strip()
     normalized_slug = normalize_slug(city_input)
     return LUMA_CITY_ALIASES.get(normalized_slug, normalized_slug)
 
@@ -1118,7 +1123,15 @@ def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
         trace.append({"step": step, "detail": detail, "status": status, "at": utc_now()})
 
     log("Understand brief", f"City={city}; theme={theme}; collaborators={', '.join(companies) or 'none'}; audience≈{attendees}")
+    luma_input_slug = luma_city_input_slug(city)
     luma = fetch_luma_city(city)
+    if luma_input_slug:
+        place = luma.get("place")
+        place_name = ""
+        if isinstance(place, dict):
+            place_name = place.get("name") or place.get("display_name") or place.get("title") or ""
+        city = compact(place_name or luma_input_slug.replace("-", " ").replace("_", " ").title(), 80)
+        trace[0]["detail"] = f"City={city}; theme={theme}; collaborators={', '.join(companies) or 'none'}; audience≈{attendees}"
     raw_events = luma.get("events", [])
     city_events = score_events([event_record(x) for x in raw_events], theme, companies)
     city_trace_index = len(trace)

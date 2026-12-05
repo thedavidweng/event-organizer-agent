@@ -510,6 +510,42 @@ class AppTests(unittest.TestCase):
                 self.assertEqual(http_get.call_args.args[0], "https://luma.com/vancouver")
                 self.assertEqual(result["url"], "https://luma.com/vancouver")
 
+    def test_luma_url_city_is_resolved_before_local_planning(self):
+        city_events = [event_payload("city-event", "Vancouver AI Night", "Harbour Hall", "10 Water St, Vancouver", "Local Host", "localhost", 90)]
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            stack.enter_context(
+                patch(
+                    "app.fetch_luma_city",
+                    return_value={
+                        "events": city_events,
+                        "place": {"name": "Vancouver"},
+                        "errors": [],
+                        "url": "https://luma.com/vancouver",
+                        "rungs": ["keyless discovery"],
+                        "state": "live",
+                    },
+                )
+            )
+            plan = app.create_plan(
+                {
+                    "city": "https://luma.com/vancouver",
+                    "theme": "AI agents hackathon",
+                    "companies": "",
+                    "attendees": 120,
+                }
+            )
+
+        self.assertEqual(plan["input"]["city"], "Vancouver")
+        self.assertTrue(plan["events"])
+        self.assertTrue(all(app.event_matches_city(event, "Vancouver") for event in plan["events"]))
+        self.assertTrue(plan["venues"])
+        self.assertTrue(all(app.event_matches_city(venue, "Vancouver") for venue in plan["venues"]))
+        self.assertIn("Vancouver", plan["summary"]["concept"])
+        self.assertNotIn("https://luma.com", plan["summary"]["concept"])
+        self.assertTrue(plan["summary"]["best_comparable"])
+
     def test_articles_and_count_labels_use_singular_and_sound(self):
         self.assertEqual(app.indefinite_article("AI agents hackathon"), "an")
         self.assertEqual(app.indefinite_article("hour-long workshop"), "an")
