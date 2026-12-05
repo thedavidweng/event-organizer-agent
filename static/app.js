@@ -117,6 +117,12 @@ function renderTrace(trace = []) {
     : emptyState("No trace steps were recorded.");
 }
 
+function renderWarnings(warnings = []) {
+  const list = document.querySelector("#warning-list");
+  list.classList.toggle("hidden", warnings.length === 0);
+  list.innerHTML = warnings.map((warning) => `<div class="warning-item"><span aria-hidden="true">!</span><p>${escapeHtml(warning)}</p></div>`).join("");
+}
+
 function renderHealth(health = {}) {
   const labels = {
     luma_city: "Luma city",
@@ -127,7 +133,14 @@ function renderHealth(health = {}) {
   };
   document.querySelector("#health-list").innerHTML = Object.entries(labels).map(([key, label]) => {
     const state = health[key] || "failed";
-    return `<span class="health-chip ${statusClass(state)}"><span class="chip-dot"></span>${escapeHtml(label)}<b>${escapeHtml(state)}</b></span>`;
+    const descriptions = {
+      live: "Fetched from the source during this run",
+      cache: "Live fetch failed, so an earlier identical response was replayed",
+      fallback: "Lower-confidence substitute evidence; verify before acting",
+      failed: "Source unavailable and not silently replaced",
+      skipped: "No partner company was supplied, so this connector was not run",
+    };
+    return `<span class="health-chip ${statusClass(state)}" title="${escapeHtml(descriptions[state] || descriptions.failed)}"><span class="chip-dot"></span>${escapeHtml(label)}<b>${escapeHtml(state)}</b></span>`;
   }).join("");
 }
 
@@ -273,6 +286,7 @@ function renderPlan(plan, options = {}) {
   }
   cachePlan(plan);
   results.classList.remove("hidden");
+  renderWarnings(plan.warnings || []);
   document.querySelector("#result-title").textContent = `${plan.input.city} event plan`;
   document.querySelector("#result-subtitle").textContent = `${plan.input.theme} · ${plan.input.attendees} expected attendees`;
   const planLink = document.querySelector("#plan-id");
@@ -340,7 +354,7 @@ form.addEventListener("submit", async (event) => {
   notice.classList.add("hidden");
   const payload = Object.fromEntries(new FormData(form).entries());
   for (const field of ["city", "theme", "companies"]) payload[field] = payload[field].trim();
-  payload.attendees = Number(payload.attendees);
+  payload.attendees = payload.attendees === "" ? "" : Number(payload.attendees);
   try {
     const response = await fetch("/api/plan", {
       method: "POST",

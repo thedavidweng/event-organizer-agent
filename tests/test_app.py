@@ -699,6 +699,71 @@ class AppTests(unittest.TestCase):
         self.assertIs(route.endpoint, app.plan_page)
         self.assertEqual(Path(response.path), app.STATIC_DIR / "index.html")
 
+    def test_misspelled_city_warns_and_drops_nonlocal_partner_venues(self):
+        sf_event = event_payload("sf-event", "Climbing @ Benchmark", "Benchmark Climbing", "1414 Van Ness Ave, San Francisco, CA", "Cognition Host", "coghost", 80)
+        sf_event["event"]["geo_address_info"]["city"] = "San Francisco"
+        patches = [
+            patch("app.fetch_luma_city", return_value={"events": [], "errors": ["city not found"], "url": "https://luma.com/vancuver", "rungs": ["no Luma rung succeeded"], "state": "failed"}),
+            patch("app.enrich_event_records", side_effect=lambda records: (records, [])),
+            patch("app.fetch_company_calendar", return_value=({"api_id": "cal-cognition", "name": "Cognition", "lookup_state": "live"}, [])),
+            patch("app.fetch_calendar_history", return_value=([sf_event], None, "live")),
+            patch("app.collect_web_resources", return_value=([], [], {"luma": "failed", "venue": "failed", "partner": "failed"})),
+            patch("app.fetch_x_resources", return_value=([], [], "failed")),
+            patch("app.save_plan"),
+        ]
+        with ExitStack() as stack:
+            for mocked in patches:
+                stack.enter_context(mocked)
+            plan = app.create_plan({"city": "Vancuver", "theme": "AI agents", "companies": "Cognition", "attendees": 100})
+
+        self.assertEqual(plan["venues"], [])
+        self.assertEqual(plan["summary"]["confidence"], "low")
+        self.assertIn("Verify the city spelling", plan["summary"]["recommended_next_step"])
+        self.assertTrue(any("Did you mean Vancouver?" in warning for warning in plan["warnings"]))
+        self.assertNotIn("co-created with", plan["summary"]["concept"].split("Vancuver,")[0])
+
+    def test_unknown_company_is_unverified_not_implied_partner(self):
+        city_events = [event_payload("city-event", "Agents Demo Night", "Harbour Hall", "10 Water St, Vancouver", "City Host", "cityhost", 90)]
+        patches = [
+            patch("app.fetch_luma_city", return_value={"events": city_events, "errors": [], "url": "https://luma.com/vancouver", "rungs": ["keyless discovery"], "state": "live"}),
+            patch("app.enrich_event_records", side_effect=lambda records: (records, [])),
+            patch("app.fetch_company_calendar", return_value=(None, ["not found"])),
+            patch("app.collect_web_resources", return_value=([], [], {"luma": "failed", "venue": "failed", "partner": "failed"})),
+            patch("app.fetch_x_resources", return_value=([], [], "failed")),
+            patch("app.save_plan"),
+        ]
+        with ExitStack() as stack:
+            for mocked in patches:
+                stack.enter_context(mocked)
+            plan = app.create_plan({"city": "Vancouver", "theme": "AI agents", "companies": "ZzzNoSuchCompany12345", "attendees": 100})
+
+        partner = next(item for item in plan["partners"] if item["name"] == "ZzzNoSuchCompany12345")
+        self.assertEqual(partner["confidence"], "low")
+        self.assertEqual(partner["type"], "Requested collaborator · unverified")
+        self.assertIn("still unverified", plan["summary"]["concept"])
+        self.assertNotIn("co-created with ZzzNoSuchCompany12345", plan["summary"]["concept"])
+        self.assertTrue(any("unverified leads" in warning for warning in plan["warnings"]))
+        self.assertTrue(plan["approvals"][0]["title"].startswith("Verify and ask"))
+        self.assertIn("couldn't verify your public event footprint", plan["approvals"][0]["body"])
+
+    def test_sparse_brief_discloses_backend_defaults(self):
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            plan = app.create_plan({"city": "", "theme": "", "companies": "", "attendees": ""})
+
+        self.assertEqual(plan["input"]["city"], "Vancouver")
+        self.assertEqual(plan["input"]["theme"], "AI agent builder showcase")
+        self.assertEqual(plan["input"]["attendees"], 120)
+        self.assertTrue(any("No city was supplied" in warning for warning in plan["warnings"]))
+        self.assertTrue(any("No theme was supplied" in warning for warning in plan["warnings"]))
+
+    def test_natural_language_message_brief_extracts_city_theme_and_companies(self):
+        parsed = app.parse_message_brief("I want to host an AI hackathon in Vancouver with Cognition")
+        self.assertEqual(parsed, {"city": "Vancouver", "theme": "AI hackathon", "companies": "Cognition"})
+        parsed = app.parse_message_brief("event in Vancouver for AI agents with Cognition")
+        self.assertEqual(parsed, {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition"})
+
 
 if __name__ == "__main__":
     unittest.main()
