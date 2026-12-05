@@ -182,6 +182,20 @@ class AppTests(unittest.TestCase):
             self.assertEqual(json.loads(plans_file.read_text()), {"plan-1": plan})
             replace.assert_called_once_with(plans_file.with_suffix(".tmp"), plans_file)
 
+    def test_blob_put_encodes_unicode_plan_as_utf8(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan = {"id": "plan-unicode", "body": "approved — ready to send 中文"}
+            response = SimpleNamespace(raise_for_status=lambda: None)
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "put", return_value=response) as put:
+                        app.store_plan(plan)
+
+            body = put.call_args.kwargs["data"]
+            self.assertIsInstance(body, bytes)
+            self.assertEqual(body.decode("utf-8"), json.dumps(plan, ensure_ascii=False))
+
     def test_blob_loads_plan_after_local_file_is_cleared(self):
         with tempfile.TemporaryDirectory() as directory:
             plans_file = Path(directory) / "plans.json"
@@ -232,17 +246,117 @@ class AppTests(unittest.TestCase):
 
         self.assertEqual(loaded, stored_plan)
 
+    def test_blob_approved_plan_replaces_stale_local_copy_and_gets_served(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan_id = "plan-stale"
+            pathname = f"plans/{plan_id}.json"
+            local_plan = {
+                "id": plan_id,
+                "approvals": [{"id": "draft-1", "status": "pending"}],
+                "audit": [],
+            }
+            approved_plan = {
+                "id": plan_id,
+                "edit_token_hash": "stored-hash",
+                "approvals": [{"id": "draft-1", "status": "approved — ready to send"}],
+                "audit": [{"action": "approved"}],
+            }
+            plans_file.write_text(json.dumps({plan_id: local_plan}))
+
+            def response(payload):
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+            def get_blob(url, params, headers, timeout):
+                if url == app.BLOB_API_URL:
+                    self.assertEqual(params, {"prefix": pathname})
+                    return response({"blobs": [{"pathname": pathname, "url": f"https://blob.example/{pathname}"}]})
+                self.assertIn("cacheBust", params)
+                return response(approved_plan)
+
+            class Request:
+                path_params = {"plan_id": plan_id}
+
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "get", side_effect=get_blob):
+                        loaded = app.load_plan(plan_id)
+                        public_response = asyncio.run(app.api_get_plan(Request()))
+
+            self.assertEqual(loaded["approvals"][0]["status"], "approved — ready to send")
+            self.assertEqual(json.loads(plans_file.read_text())[plan_id], approved_plan)
+            public_plan = json.loads(public_response.body)
+            self.assertEqual(public_plan["approvals"][0]["status"], "approved — ready to send")
+            self.assertNotIn("edit_token_hash", public_plan)
+
+    def test_plan_get_and_decision_load_run_in_threadpool(self):
+        main_thread = threading.current_thread()
+        operation_threads = []
+        edit_token = "threadpool-token"
+        plan = {
+            "id": "plan-threadpool",
+            "edit_token_hash": app.hashlib.sha256(edit_token.encode()).hexdigest(),
+            "approvals": [{"id": "draft-1", "body": "Draft", "title": "Outreach"}],
+            "audit": [],
+        }
+
+        def load_plan(plan_id):
+            operation_threads.append(threading.current_thread())
+            return plan
+
+        def store_plan(updated_plan):
+            operation_threads.append(threading.current_thread())
+
+        class GetRequest:
+            path_params = {"plan_id": "plan-threadpool"}
+
+        class DecisionRequest:
+            headers = {}
+
+            async def json(self):
+                return {
+                    "plan_id": "plan-threadpool",
+                    "item_id": "draft-1",
+                    "decision": "approved",
+                    "edit_token": edit_token,
+                }
+
+        with patch.object(app, "load_plan", side_effect=load_plan):
+            with patch.object(app, "store_plan", side_effect=store_plan):
+                get_response = asyncio.run(app.api_get_plan(GetRequest()))
+                decision_response = asyncio.run(app.api_decision(DecisionRequest()))
+
+        self.assertEqual(get_response.status_code, 200)
+        self.assertEqual(decision_response.status_code, 200)
+        self.assertEqual(len(operation_threads), 3)
+        self.assertTrue(all(thread is not main_thread for thread in operation_threads))
+
     def test_approval_writes_updated_plan_to_blob(self):
         with tempfile.TemporaryDirectory() as directory:
             plans_file = Path(directory) / "plans.json"
             uploads = []
+            blob_data = {}
 
-            def response():
-                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {})
+            def response(payload):
+                return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
 
             def put_blob(url, params, data, headers, timeout):
-                uploads.append(json.loads(data))
-                return response()
+                plan_data = json.loads(data)
+                uploads.append(plan_data)
+                blob_data[params["pathname"]] = plan_data
+                return response({})
+
+            def get_blob(url, params, headers, timeout):
+                if url == app.BLOB_API_URL:
+                    pathname = params["prefix"]
+                    blobs = (
+                        [{"pathname": pathname, "url": f"https://blob.example/{pathname}"}]
+                        if pathname in blob_data
+                        else []
+                    )
+                    return response({"blobs": blobs})
+                pathname = url.removeprefix("https://blob.example/")
+                return response(blob_data[pathname])
 
             plan = {
                 "id": "plan-approval",
@@ -265,9 +379,10 @@ class AppTests(unittest.TestCase):
             with patch.object(app, "PLANS_FILE", plans_file):
                 with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
                     with patch.object(app.requests, "put", side_effect=put_blob):
-                        app.store_plan(plan)
-                        uploads.clear()
-                        result = asyncio.run(app.api_decision(Request()))
+                        with patch.object(app.requests, "get", side_effect=get_blob):
+                            app.store_plan(plan)
+                            uploads.clear()
+                            result = asyncio.run(app.api_decision(Request()))
 
             self.assertEqual(result.status_code, 200)
             self.assertEqual(uploads[-1]["approvals"][0]["status"], "approved — ready to send")
@@ -278,11 +393,23 @@ class AppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plans_file = Path(directory) / "plans.json"
             plan = {"id": "plan-fallback", "approvals": [], "audit": []}
+            blob_miss = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"blobs": []})
             with patch.object(app, "PLANS_FILE", plans_file):
                 with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
                     with patch.object(app.requests, "put", side_effect=app.requests.ConnectionError("unavailable")):
                         app.store_plan(plan)
-                self.assertEqual(app.load_plan("plan-fallback"), plan)
+                    with patch.object(app.requests, "get", return_value=blob_miss):
+                        self.assertEqual(app.load_plan("plan-fallback"), plan)
+
+    def test_blob_read_exception_falls_back_to_local_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plans_file = Path(directory) / "plans.json"
+            plan = {"id": "plan-read-failure", "approvals": [], "audit": []}
+            plans_file.write_text(json.dumps({plan["id"]: plan}))
+            with patch.object(app, "PLANS_FILE", plans_file):
+                with patch.dict(app.os.environ, {"BLOB_READ_WRITE_TOKEN": "test-blob-token"}):
+                    with patch.object(app.requests, "get", side_effect=app.requests.ConnectionError("unavailable")):
+                        self.assertEqual(app.load_plan(plan["id"]), plan)
 
     def test_get_plan_never_returns_edit_token_fields(self):
         with tempfile.TemporaryDirectory() as directory:

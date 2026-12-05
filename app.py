@@ -198,7 +198,7 @@ def _blob_put_plan(plan_id: str, plan: dict[str, Any], token: str) -> None:
     response = requests.put(
         BLOB_API_URL,
         params={"pathname": pathname},
-        data=json.dumps(plan, ensure_ascii=False),
+        data=json.dumps(plan, ensure_ascii=False).encode("utf-8"),
         headers=headers,
         timeout=REQUEST_TIMEOUT,
     )
@@ -235,26 +235,23 @@ def _blob_load_plan(plan_id: str, token: str) -> dict[str, Any] | None:
 def load_plan(plan_id: str) -> dict[str, Any] | None:
     with PLAN_LOCK:
         plans = _read_local_plans()
-        plan = plans.get(plan_id)
-        if isinstance(plan, dict):
-            return plan
-
+        local_plan = plans.get(plan_id)
         token = os.environ.get("BLOB_READ_WRITE_TOKEN")
         if not token:
-            return None
+            return local_plan if isinstance(local_plan, dict) else None
         try:
             plan = _blob_load_plan(plan_id, token)
         except Exception as exc:
             logger.warning("Vercel Blob read failed for plan %s: %s", plan_id, exc)
-            return None
-        if plan is None:
-            return None
-        plans[plan_id] = plan
-        try:
-            _write_local_plans(plans)
-        except Exception as exc:
-            logger.warning("Local plan cache write failed for plan %s: %s", plan_id, exc)
-        return plan
+            return local_plan if isinstance(local_plan, dict) else None
+        if isinstance(plan, dict):
+            plans[plan_id] = plan
+            try:
+                _write_local_plans(plans)
+            except Exception as exc:
+                logger.warning("Local plan cache write failed for plan %s: %s", plan_id, exc)
+            return plan
+        return local_plan if isinstance(local_plan, dict) else None
 
 
 def store_plan(plan: dict[str, Any]) -> None:
@@ -1558,7 +1555,7 @@ async def api_plan(request):
 
 async def api_get_plan(request):
     plan_id = request.path_params["plan_id"]
-    plan = load_plan(plan_id)
+    plan = await run_in_threadpool(load_plan, plan_id)
     if not plan:
         return JSONResponse({"error": "Plan not found"}, status_code=404)
     return JSONResponse(
@@ -1566,21 +1563,19 @@ async def api_get_plan(request):
     )
 
 
-async def api_decision(request):
-    try:
-        payload = await request.json()
-    except Exception:
-        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
-    plan_id = payload.get("plan_id")
-    item_id = payload.get("item_id")
-    decision = payload.get("decision")
+def _apply_decision(
+    plan_id: str,
+    item_id: str,
+    decision: str,
+    edit_token: str | None,
+    body: Any,
+) -> JSONResponse:
     if decision not in {"approved", "rejected", "edited"}:
         return JSONResponse({"error": "Decision must be approved, rejected or edited"}, status_code=400)
     with PLAN_LOCK:
         plan = load_plan(plan_id)
         if not plan:
             return JSONResponse({"error": "Plan not found"}, status_code=404)
-        edit_token = payload.get("edit_token") or request.headers.get("X-Edit-Token")
         if not edit_token:
             return JSONResponse({"error": "Open this plan from the organizer's device to approve changes"}, status_code=401)
         stored_hash = plan.get("edit_token_hash")
@@ -1599,7 +1594,6 @@ async def api_decision(request):
                 break
         if not found:
             return JSONResponse({"error": "Approval item not found"}, status_code=404)
-        body = payload.get("body")
         if isinstance(body, str) and len(body) > 8000:
             return JSONResponse({"error": "Draft body must be 8,000 characters or fewer."}, status_code=413)
         body_changed = isinstance(body, str) and body != found.get("body", "")
@@ -1632,6 +1626,21 @@ async def api_decision(request):
         plan.setdefault("audit", []).append(audit_entry)
         store_plan(plan)
         return JSONResponse({"ok": True, "approval": found, "plan_id": plan_id})
+
+
+async def api_decision(request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    return await run_in_threadpool(
+        _apply_decision,
+        payload.get("plan_id"),
+        payload.get("item_id"),
+        payload.get("decision"),
+        payload.get("edit_token") or request.headers.get("X-Edit-Token"),
+        payload.get("body"),
+    )
 
 
 def parse_message_brief(text: str) -> dict[str, Any]:
