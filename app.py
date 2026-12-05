@@ -1504,40 +1504,49 @@ def parse_message_brief(text: str) -> dict[str, Any]:
 
     def finish(city: str, theme_text: str, companies: str = "") -> dict[str, Any]:
         city = compact(re.sub(r"[.!?]+$", "", city.strip()), 80)
+        companies = compact(re.sub(r"[.!?]+$", "", companies.strip()), 180)
         theme_text = clean_theme(theme_text)
         if city and theme_text:
-            return {"city": city, "theme": theme_text, "companies": compact(companies, 180)}
-        return {"city": city or "Vancouver", "theme": text or "AI agent builder showcase", "companies": compact(companies, 180)}
+            return {"city": city, "theme": theme_text, "companies": companies}
+        return {"city": city or "Vancouver", "theme": text or "AI agents hackathon", "companies": companies}
+
+    location_markers = list(re.finditer(r"\s+in\s+", text, re.IGNORECASE))
+    with_matches = list(re.finditer(r"\s+with\s+", text, re.IGNORECASE))
+    companies = ""
+    core = text
+    if with_matches:
+        with_match = with_matches[-1]
+        after_last_location = bool(location_markers and with_match.start() > location_markers[-1].start())
+        trailing_text = text[with_match.end() :].strip()
+        looks_like_company = bool(trailing_text) and (
+            after_last_location
+            or "," in trailing_text
+            or ";" in trailing_text
+            or trailing_text[:1].isupper()
+        )
+        if looks_like_company:
+            companies = re.sub(r"[.!?]+$", "", trailing_text)
+            core = text[: with_match.start()].strip()
+            location_markers = list(re.finditer(r"\s+in\s+", core, re.IGNORECASE))
 
     explicit = re.search(
-        r"\bin\s+(?P<city>[^,.;]+?)\s+(?:for|about|on)\s+(?P<theme>.+?)(?:\s+with\s+(?P<companies>[^,.;]+?))?\s*[.!?]?$",
-        text,
+        r"\bin\s+(?P<city>[^,.;]+?)\s+(?:for|about|on)\s+(?P<theme>.+?)\s*[.!?]?$",
+        core,
         re.IGNORECASE,
     )
     if explicit:
-        return finish(explicit.group("city"), explicit.group("theme"), explicit.group("companies") or "")
+        return finish(explicit.group("city"), explicit.group("theme"), companies)
 
-    city_with_company = re.search(
-        r"\bin\s+(?P<city>[^,.;]+?)\s+with\s+(?P<companies>[^,.;]+?)\s*[.!?]?$",
-        text,
-        re.IGNORECASE,
-    )
-    if city_with_company:
-        return finish(
-            city_with_company.group("city"),
-            text[: city_with_company.start()],
-            city_with_company.group("companies"),
-        )
-
-    location_markers = list(re.finditer(r"\s+in\s+", text, re.IGNORECASE))
     if location_markers:
         location_match = location_markers[-1]
-        candidate = text[location_match.end() :]
+        candidate = core[location_match.end() :]
         candidate_core = re.sub(r"[.!?]+$", "", candidate.strip())
         if candidate_core and len(candidate_core) <= 80 and not re.search(r"[,;]", candidate_core):
-            return finish(candidate_core, text[: location_match.start()])
+            return finish(candidate_core, core[: location_match.start()], companies)
 
-    return {"city": "Vancouver", "theme": text or "AI agent builder showcase", "companies": ""}
+    if companies:
+        return finish("Vancouver", core, companies)
+    return {"city": "Vancouver", "theme": text or "AI agents hackathon", "companies": ""}
 
 
 _KEIKI_TURN_KEYS: dict[str, str] | None = None

@@ -911,6 +911,9 @@ class AppTests(unittest.TestCase):
             "a workshop with live demos in Seattle": {"city": "Seattle", "theme": "workshop with live demos", "companies": ""},
             "Plan an AI hackathon in Seattle.": {"city": "Seattle", "theme": "AI hackathon", "companies": ""},
             "Plan a workshop in Python in Toronto": {"city": "Toronto", "theme": "workshop in Python", "companies": ""},
+            "Plan an AI hackathon in Seattle with Cognition, Devin": {"city": "Seattle", "theme": "AI hackathon", "companies": "Cognition, Devin"},
+            "Plan an AI hackathon in Seattle with Center for AI Safety": {"city": "Seattle", "theme": "AI hackathon", "companies": "Center for AI Safety"},
+            "Plan an AI hackathon with Cognition": {"city": "Vancouver", "theme": "AI hackathon", "companies": "Cognition"},
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
