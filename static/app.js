@@ -1,0 +1,260 @@
+const form = document.querySelector("#brief-form");
+const runButton = document.querySelector("#run-button");
+const notice = document.querySelector("#notice");
+const results = document.querySelector("#results");
+let currentPlan = null;
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+}[char]));
+
+const safeUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+};
+
+const externalLink = (url, label, className = "") => {
+  const href = safeUrl(url);
+  return href
+    ? `<a class="${className}" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${label}</a>`
+    : "";
+};
+
+const emptyState = (message) => `<p class="empty-state">${escapeHtml(message)}</p>`;
+
+function showNotice(message, isError = false) {
+  notice.textContent = message;
+  notice.classList.toggle("error", isError);
+  notice.classList.remove("hidden");
+  window.setTimeout(() => notice.classList.add("hidden"), 6000);
+}
+
+function formatDate(value) {
+  if (!value) return "Date not listed";
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return value;
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(date);
+}
+
+function statusClass(status) {
+  return String(status || "failed").toLowerCase().replace(/[^a-z]+/g, "-").replace(/(^-|-$)/g, "");
+}
+
+function renderTrace(trace = []) {
+  document.querySelector("#trace-count").textContent = `${trace.length} steps`;
+  document.querySelector("#trace-list").innerHTML = trace.length
+    ? trace.map((item, index) => `
+      <article class="trace-step">
+        <span class="trace-number ${statusClass(item.status)}">${String(index + 1).padStart(2, "0")}</span>
+        <div class="trace-copy"><strong>${escapeHtml(item.step)}</strong><p>${escapeHtml(item.detail)}</p></div>
+        <span class="trace-state ${statusClass(item.status)}">${escapeHtml(item.status || "done")}</span>
+      </article>`).join("")
+    : emptyState("No trace steps were recorded.");
+}
+
+function renderHealth(health = {}) {
+  const labels = {
+    luma_city: "Luma city",
+    luma_detail: "Luma detail",
+    partner_calendars: "Partner calendars",
+    web: "Web",
+    x: "X",
+  };
+  document.querySelector("#health-list").innerHTML = Object.entries(labels).map(([key, label]) => {
+    const state = health[key] || "failed";
+    return `<span class="health-chip ${statusClass(state)}"><span class="chip-dot"></span>${escapeHtml(label)}<b>${escapeHtml(state)}</b></span>`;
+  }).join("");
+}
+
+function renderEvents(events = []) {
+  document.querySelector("#event-count").textContent = `${events.length} found`;
+  document.querySelector("#event-list").innerHTML = events.length
+    ? events.map((event) => {
+      const isPast = event.start_at && new Date(event.start_at) < new Date();
+      const hosts = (event.host_profiles || []).map((host) => host.handle
+        ? externalLink(`https://x.com/${host.handle}`, `@${escapeHtml(host.handle)}`, "inline-link")
+        : escapeHtml(host.name)).filter(Boolean);
+      const cats = (event.categories || []).slice(0, 3).map((category) => `<span class="tag">${escapeHtml(category)}</span>`).join("");
+      return `<article class="event-card">
+        <div class="event-topline"><span class="event-kind ${isPast ? "past" : "upcoming"}">${isPast ? "PAST" : "UPCOMING"}</span><span>${escapeHtml(formatDate(event.start_at))}</span></div>
+        <h4>${externalLink(event.url, escapeHtml(event.name), "card-link") || escapeHtml(event.name)}</h4>
+        <p class="event-location">${escapeHtml(event.venue || "Venue not public")}${event.city ? ` · ${escapeHtml(event.city)}` : ""}</p>
+        <div class="event-meta"><span>◉ ${escapeHtml(event.guest_count || 0)} guests</span><span>${escapeHtml(event.calendar_name || event.source || "Luma event")}</span></div>
+        ${hosts.length ? `<p class="host-line"><span>HOSTS</span>${hosts.join(", ")}</p>` : ""}
+        ${cats ? `<div class="tag-row">${cats}</div>` : ""}
+      </article>`;
+    }).join("")
+    : emptyState("No comparable events were found. Web and curated signals remain available.");
+}
+
+function renderVenues(venues = []) {
+  document.querySelector("#venue-count").textContent = `${venues.length} ranked`;
+  document.querySelector("#venue-list").innerHTML = venues.length
+    ? venues.map((venue, index) => {
+      const address = venue.address || "Address not listed";
+      const location = venue.city && !address.toLowerCase().includes(venue.city.toLowerCase()) ? `${address} · ${venue.city}` : address;
+      return `<article class="venue-card">
+        <div class="venue-heading"><span class="rank-number">0${index + 1}</span><div><h4>${externalLink(venue.url, escapeHtml(venue.name), "card-link") || escapeHtml(venue.name)}${venue.source_type === "curated" ? '<span class="source-label">CURATED</span>' : venue.source_type === "partner-calendar" ? '<span class="source-label">PARTNER HISTORY</span>' : ""}</h4><p>${escapeHtml(location)}</p></div></div>
+        <div class="venue-stats"><span><small>CAPACITY</small>${escapeHtml(venue.capacity || "Unknown")}</span><span><small>COST</small>${escapeHtml(venue.cost || "Ask venue")}</span></div>
+        <p class="venue-fit">${escapeHtml(venue.fit || "")}</p>
+        <div class="evidence-list"><span class="evidence-title">EVIDENCE</span>${(venue.evidence || []).map((item) => `<span class="evidence-item">↳ ${escapeHtml(item)}</span>`).join("") || '<span class="evidence-item">No event evidence yet</span>'}</div>
+        <p class="verification-note">Verify availability, capacity, AV, insurance and total cost before booking.</p>
+      </article>`;
+    }).join("")
+    : emptyState("No venue candidates yet. Add a city and try again.");
+}
+
+function renderPartners(partners = []) {
+  document.querySelector("#partner-count").textContent = `${partners.length} mapped`;
+  document.querySelector("#partner-list").innerHTML = partners.length
+    ? partners.map((partner) => `<article class="partner-card">
+      <div class="partner-card-top"><span class="partner-avatar">${escapeHtml((partner.name || "?").slice(0, 1).toUpperCase())}</span><span class="confidence ${statusClass(partner.confidence)}">${escapeHtml(partner.confidence || "exploratory")}</span></div>
+      <h4>${escapeHtml(partner.name)}</h4><p class="partner-type">${escapeHtml(partner.type || "Potential collaborator")}</p>
+      ${(partner.evidence || []).length ? `<div class="partner-evidence">${partner.evidence.map((item) => `<span>↳ ${escapeHtml(item)}</span>`).join("")}</div>` : ""}
+      <p class="partner-angle">${escapeHtml(partner.angle || "")}</p>
+      ${partner.x_url ? externalLink(partner.x_url, "View on X ↗", "text-link") : ""}
+    </article>`).join("")
+    : emptyState("No partner graph nodes yet.");
+}
+
+function renderResources(resources = []) {
+  document.querySelector("#resource-count").textContent = `${resources.length} links`;
+  document.querySelector("#resource-list").innerHTML = resources.length
+    ? resources.map((resource) => {
+      const kind = resource.kind === "x-host" ? "X HOST" : resource.kind === "x" ? "X · EXPLORATORY" : (resource.kind || "WEB").toUpperCase();
+      const title = escapeHtml(resource.title || resource.url || "Resource");
+      return `<article class="resource-card">
+        <span class="resource-kind ${resource.kind === "x" || resource.kind === "x-host" ? "x-kind" : ""}">${escapeHtml(kind)}</span>
+        <h4>${externalLink(resource.url, title, "card-link") || title}</h4>
+        <p>${escapeHtml(resource.snippet || "Open resource")}</p>
+      </article>`;
+    }).join("")
+    : emptyState("No web or X resources were returned for this brief.");
+}
+
+function approvalLabel(approval) {
+  if (approval.status === "approved — ready to send" || approval.status === "approved") return "Approved · ready to send";
+  return approval.status || "pending";
+}
+
+function renderApprovals(approvals = []) {
+  document.querySelector("#approval-list").innerHTML = approvals.length
+    ? approvals.map((approval) => {
+      const terminal = approval.status !== "pending";
+      return `<article class="approval-card ${terminal ? "is-decided" : ""}" data-approval-id="${escapeHtml(approval.id)}">
+        <div class="approval-card-heading"><span class="approval-kind">${escapeHtml(approval.kind || "Draft")}</span><span class="approval-status ${statusClass(approval.status)}">${escapeHtml(approvalLabel(approval))}</span></div>
+        <h4>${escapeHtml(approval.title)}</h4><p class="approval-why">${escapeHtml(approval.why || "")}</p>
+        <label class="sr-only" for="draft-${escapeHtml(approval.id)}">Outreach draft</label>
+        <textarea id="draft-${escapeHtml(approval.id)}" class="approval-draft" rows="5" ${terminal ? "readonly" : ""}>${escapeHtml(approval.body || "")}</textarea>
+        <div class="approval-actions">
+          ${terminal ? '<span class="approval-closed">Decision recorded</span>' : `
+            <button class="button-approve" data-decision="approved" type="button">Approve draft</button>
+            <button class="button-edit" data-decision="edited" type="button">Save edit</button>
+            <button class="button-reject" data-decision="rejected" type="button">Reject</button>`}
+        </div>
+        ${approval.decision === "approved" ? '<p class="no-send-note">Ready for a person to send. This app never sends messages.</p>' : ""}
+      </article>`;
+    }).join("")
+    : emptyState("No drafts need approval.");
+}
+
+function renderRunbook(items = []) {
+  document.querySelector("#runbook-list").innerHTML = items.length
+    ? items.map((item, index) => `<article class="runbook-item"><span class="runbook-step">${String(index + 1).padStart(2, "0")}</span><div><span>${escapeHtml(item.phase)}</span><p>${escapeHtml(item.action)}</p></div></article>`).join("")
+    : emptyState("Runbook steps will appear here.");
+}
+
+function renderFailures(items = []) {
+  document.querySelector("#failure-list").innerHTML = items.length
+    ? items.map((item) => `<article class="failure-item"><span class="failure-mark">↗</span><div><h4>${escapeHtml(item.failure)}</h4><p>${escapeHtml(item.agent_response)}</p></div></article>`).join("")
+    : emptyState("No failure guidance returned.");
+}
+
+function renderAudit(audit = []) {
+  document.querySelector("#audit-count").textContent = `${audit.length} entries`;
+  document.querySelector("#audit-list").innerHTML = audit.length
+    ? [...audit].reverse().map((entry) => `<article class="audit-item"><span class="audit-dot ${statusClass(entry.action)}"></span><div><strong>${escapeHtml(entry.action)} · ${escapeHtml(entry.title || entry.item_id)}</strong><p>${escapeHtml(entry.note || "Decision recorded; no message was sent.")}</p></div><time>${escapeHtml(formatDate(entry.at))}</time></article>`).join("")
+    : emptyState("Human decisions will appear here. No actions have been taken.");
+}
+
+function renderPlan(plan) {
+  currentPlan = plan;
+  results.classList.remove("hidden");
+  document.querySelector("#result-title").textContent = `${plan.input.city} event plan`;
+  document.querySelector("#result-subtitle").textContent = `${plan.input.theme} · ${plan.input.attendees} expected attendees`;
+  document.querySelector("#plan-id").textContent = `PLAN ${plan.id}`;
+  document.querySelector("#concept-title").textContent = plan.input.theme;
+  document.querySelector("#concept-text").textContent = plan.summary.concept;
+  document.querySelector("#next-step").textContent = plan.summary.recommended_next_step;
+  renderTrace(plan.agent_trace);
+  renderHealth(plan.source_health);
+  renderEvents(plan.events);
+  renderVenues(plan.venues);
+  renderPartners(plan.partners);
+  renderResources(plan.resources);
+  renderApprovals(plan.approvals);
+  renderRunbook(plan.runbook);
+  renderFailures(plan.failure_playbook);
+  renderAudit(plan.audit);
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  runButton.disabled = true;
+  runButton.classList.add("is-loading");
+  runButton.querySelector("span:first-child").textContent = "Researching your event…";
+  notice.classList.add("hidden");
+  const payload = Object.fromEntries(new FormData(form).entries());
+  payload.attendees = Number(payload.attendees);
+  try {
+    const response = await fetch("/api/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not create a plan.");
+    renderPlan(data);
+    results.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    showNotice(error.message || "The agent could not reach the server.", true);
+  } finally {
+    runButton.disabled = false;
+    runButton.classList.remove("is-loading");
+    runButton.querySelector("span:first-child").textContent = "Build my event plan";
+  }
+});
+
+document.querySelector("#approval-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-decision]");
+  if (!button || !currentPlan) return;
+  const card = button.closest("[data-approval-id]");
+  const itemId = card.dataset.approvalId;
+  const decision = button.dataset.decision;
+  const body = card.querySelector("textarea").value;
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/decision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan_id: currentPlan.id, item_id: itemId, decision, body }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not record that decision.");
+    const planResponse = await fetch(`/api/plan/${encodeURIComponent(currentPlan.id)}`);
+    if (!planResponse.ok) throw new Error("Decision saved, but the updated audit log could not be loaded.");
+    renderPlan(await planResponse.json());
+    showNotice(decision === "approved" ? "Approved — ready for a person to send. Nothing was sent." : "Decision recorded. No message was sent.");
+  } catch (error) {
+    showNotice(error.message || "Could not record the decision.", true);
+    button.disabled = false;
+  }
+});

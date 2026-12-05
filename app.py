@@ -1,0 +1,1125 @@
+import hashlib
+import json
+import os
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, quote_plus, unquote, urlparse
+
+import requests
+from bs4 import BeautifulSoup
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.cors import CORSMiddleware
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+DATA_DIR = Path(os.environ.get("EVENT_AGENT_DATA", BASE_DIR.parent / "event-organizer-agent-data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+PLANS_FILE = DATA_DIR / "plans.json"
+CACHE_DIR = DATA_DIR / "cache"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 EventOrganizerAgent/1.0"
+REQUEST_TIMEOUT = 8
+
+CURATED_VENUES = {
+    "vancouver": [
+        {
+            "name": "Science World",
+            "address": "1455 Quebec St, Vancouver, BC",
+            "capacity": "150-800",
+            "cost": "$$$",
+            "fit": "High-energy tech demos, hackathons, sponsor showcases",
+            "url": "https://www.scienceworld.ca/",
+        },
+        {
+            "name": "Vancouver Public Library, Central Branch",
+            "address": "350 W Georgia St, Vancouver, BC",
+            "capacity": "40-300",
+            "cost": "$",
+            "fit": "Community talks, workshops, civic tech and learning events",
+            "url": "https://www.vpl.ca/",
+        },
+        {
+            "name": "The Beaumont Studios",
+            "address": "316 W 5th Ave, Vancouver, BC",
+            "capacity": "80-250",
+            "cost": "$$",
+            "fit": "Creative technologist meetups, demos, small summits",
+            "url": "https://thebeaumontstudios.com/",
+        },
+        {
+            "name": "Launch Academy",
+            "address": "128 W Hastings St, Vancouver, BC",
+            "capacity": "50-180",
+            "cost": "$$",
+            "fit": "Startup, AI, founder and investor programming",
+            "url": "https://www.launchacademy.ca/",
+        },
+    ],
+    "san francisco": [
+        {
+            "name": "Manny's",
+            "address": "3092 16th St, San Francisco, CA",
+            "capacity": "40-150",
+            "cost": "$$",
+            "fit": "Civic, tech-policy and community conversations",
+            "url": "https://welcometomannys.com/",
+        },
+        {
+            "name": "The Pearl",
+            "address": "601 19th St, San Francisco, CA",
+            "capacity": "100-500",
+            "cost": "$$$",
+            "fit": "Launch events, large demos, sponsor receptions",
+            "url": "https://thepearlsf.com/",
+        },
+    ],
+    "seattle": [
+        {
+            "name": "The Collective Seattle",
+            "address": "400 Dexter Ave N, Seattle, WA",
+            "capacity": "50-250",
+            "cost": "$$",
+            "fit": "Founder, product and technology communities",
+            "url": "https://www.thecollective.com/",
+        }
+    ],
+    "new york": [
+        {
+            "name": "Civic Hall",
+            "address": "124 E 14th St, New York, NY",
+            "capacity": "50-300",
+            "cost": "$$",
+            "fit": "Civic tech, AI policy, community and work-innovation events",
+            "url": "https://civichall.org/",
+        }
+    ],
+}
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def read_plans() -> dict[str, Any]:
+    if not PLANS_FILE.exists():
+        return {}
+    try:
+        return json.loads(PLANS_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def write_plans(plans: dict[str, Any]) -> None:
+    tmp = PLANS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(plans, indent=2))
+    tmp.replace(PLANS_FILE)
+
+
+def save_plan(plan: dict[str, Any]) -> None:
+    plans = read_plans()
+    plans[plan["id"]] = plan
+    write_plans(plans)
+
+
+def cache_path(url: str, params: dict[str, Any] | None = None) -> Path:
+    key = hashlib.sha256(json.dumps([url, params or {}], sort_keys=True).encode()).hexdigest()
+    return CACHE_DIR / f"{key}.json"
+
+
+def read_cached_json(url: str, params: dict[str, Any] | None = None) -> Any | None:
+    path = cache_path(url, params)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except Exception:
+        return None
+
+
+def api_json(
+    url: str,
+    params: dict[str, Any] | None = None,
+    required_key: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[Any | None, str | None, str]:
+    error = None
+    try:
+        response = http_get(url, params=params or {}, headers=headers or {})
+        if response.status_code != 200:
+            error = f"{url} returned HTTP {response.status_code}"
+        else:
+            data = response.json()
+            if required_key and required_key not in data:
+                error = f"{url} response shape changed: missing {required_key}"
+            else:
+                cache_path(url, params).write_text(json.dumps(data))
+                return data, None, "live"
+    except Exception as exc:
+        error = f"{url} failed: {exc.__class__.__name__}"
+    cached = read_cached_json(url, params)
+    if cached is not None and (not required_key or required_key in cached):
+        return cached, (error or "live source unavailable") + "; replayed cached response", "cache"
+    return None, error or f"{url} failed", "failed"
+
+
+def normalize_slug(text: str) -> str:
+    text = text.strip().lower()
+    text = re.sub(r"[^a-z0-9]+", "-", text)
+    return text.strip("-")
+
+
+def tokens(text: str) -> list[str]:
+    return [t for t in re.findall(r"[a-zA-Z0-9]+", text.lower()) if len(t) > 2]
+
+
+def compact(text: Any, limit: int = 260) -> str:
+    if text is None:
+        return ""
+    text = re.sub(r"\s+", " ", str(text)).strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def extract_next_data(html: str) -> dict[str, Any] | None:
+    match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html)
+    if not match:
+        return None
+    try:
+        return json.loads(match.group(1))
+    except Exception:
+        return None
+
+
+def http_get(url: str, **kwargs: Any) -> requests.Response:
+    headers = kwargs.pop("headers", {})
+    headers.setdefault("User-Agent", USER_AGENT)
+    headers.setdefault("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+    return requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT, **kwargs)
+
+
+def decode_duckduckgo_link(href: str) -> str:
+    if href.startswith("//"):
+        href = "https:" + href
+    if "duckduckgo.com/l/" in href:
+        query = parse_qs(urlparse(href).query)
+        if query.get("uddg"):
+            return unquote(query["uddg"][0])
+    return href
+
+
+def web_search(query: str, limit: int = 5) -> tuple[list[dict[str, str]], str | None, str]:
+    url = "https://html.duckduckgo.com/html/"
+    params = {"q": query}
+    try:
+        response = http_get(url, params=params)
+        if response.status_code not in (200, 202):
+            error = f"Web search returned HTTP {response.status_code}"
+        else:
+            soup = BeautifulSoup(response.text, "html.parser")
+            results = []
+            for result in soup.select(".result")[:limit]:
+                anchor = result.select_one(".result__a")
+                snippet = result.select_one(".result__snippet")
+                if not anchor:
+                    continue
+                href = decode_duckduckgo_link(anchor.get("href", ""))
+                title = compact(anchor.get_text(" "), 140)
+                if not href or not title:
+                    continue
+                results.append(
+                    {
+                        "title": title,
+                        "url": href,
+                        "snippet": compact(snippet.get_text(" ") if snippet else "", 240),
+                        "query": query,
+                    }
+                )
+            if results:
+                cache_path(url, params).write_text(json.dumps({"results": results}))
+                return results, None, "live"
+            error = "Web search returned no parseable results"
+    except Exception as exc:
+        error = f"Web search failed: {exc.__class__.__name__}"
+    cached = read_cached_json(url, params)
+    if cached and cached.get("results"):
+        rows = cached["results"][:limit]
+        for row in rows:
+            row["cached"] = True
+        return rows, error + "; replayed cached response", "cache"
+    return [], error, "failed"
+
+
+def parse_luma_payload(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    try:
+        initial = payload["props"]["pageProps"]["initialData"]
+    except Exception:
+        return [], None
+    if initial.get("kind") == "discover-place":
+        data = initial.get("data", {})
+        return data.get("events", []) or [], data.get("place")
+    places = initial.get("places") or []
+    return [], {"places": places}
+
+
+def fetch_luma_city(city: str) -> dict[str, Any]:
+    slug = normalize_slug(city)
+    errors: list[str] = []
+    place = None
+    events: list[dict[str, Any]] = []
+    rungs: list[str] = []
+    states: list[str] = []
+    place_data, place_error, place_state = api_json("https://api.lu.ma/discover/get-place", {"slug": slug}, "place")
+    states.append(place_state)
+    if place_error:
+        errors.append(place_error)
+    if place_data:
+        place = place_data.get("place")
+    if place and place.get("api_id"):
+        params = {"discover_place_api_id": place["api_id"], "pagination_limit": 50}
+        event_data, event_error, event_state = api_json("https://api.lu.ma/discover/get-paginated-events", params, "entries")
+        states.append(event_state)
+        if event_error:
+            errors.append(event_error)
+        if event_data and event_data.get("entries"):
+            events = event_data["entries"]
+            rungs.append(f"keyless Luma discovery API ({place_state}/{event_state})")
+    if not events:
+        static_url = f"https://luma.com/{slug}"
+        try:
+            response = http_get(static_url)
+            if response.status_code == 200:
+                payload = extract_next_data(response.text)
+                static_events, static_place = parse_luma_payload(payload or {})
+                if static_events:
+                    events = static_events
+                    place = place or static_place
+                    rungs.append("static Luma city page fallback")
+                    states.append("fallback")
+                else:
+                    errors.append("static Luma city page did not expose events")
+            else:
+                errors.append(f"{static_url} returned HTTP {response.status_code}")
+        except Exception as exc:
+            errors.append(f"static Luma fallback failed: {exc.__class__.__name__}")
+    return {
+        "events": events,
+        "place": place,
+        "errors": errors,
+        "url": f"https://luma.com/{slug}",
+        "rungs": rungs or ["no Luma rung succeeded"],
+        "state": (
+            "fallback"
+            if "fallback" in states and events
+            else "cache"
+            if events and "cache" in states
+            else "live"
+            if events
+            else "failed"
+        ),
+    }
+
+
+def event_slug(url: str) -> str:
+    return urlparse(url).path.strip("/").split("/")[0]
+
+
+def enrich_event_records(records: list[dict[str, Any]], limit: int = 7) -> tuple[list[dict[str, Any]], list[str]]:
+    errors: list[str] = []
+    enriched = list(records)
+    for index, record in enumerate(enriched[:limit]):
+        slug = event_slug(record.get("url", ""))
+        if not slug:
+            continue
+        payload, error, state = api_json("https://api.lu.ma/url", {"url": slug}, "data")
+        record["detail_state"] = state
+        if error:
+            errors.append(error)
+        if not payload or payload.get("kind") != "event":
+            continue
+        detail = payload.get("data", {})
+        detail["_source"] = record.get("source", "city discovery")
+        replacement = event_record(detail)
+        replacement["score"] = record.get("score", 0)
+        replacement["why_relevant"] = record.get("why_relevant", "")
+        replacement["detail_state"] = state
+        enriched[index] = replacement
+    return enriched, errors
+
+
+def company_slug_candidates(company: str) -> list[str]:
+    base = normalize_slug(company)
+    squashed = base.replace("-", "")
+    first = base.split("-")[0]
+    candidates = [base, squashed, first]
+    return list(dict.fromkeys(x for x in candidates if x))
+
+
+def fetch_company_calendar(company: str) -> tuple[dict[str, Any] | None, list[str]]:
+    errors: list[str] = []
+    for slug in company_slug_candidates(company):
+        payload, error, state = api_json("https://api.lu.ma/url", {"url": slug}, "data")
+        if error:
+            errors.append(error)
+        if payload and payload.get("kind") == "calendar":
+            data = payload.get("data", {})
+            calendar = data.get("calendar") if isinstance(data, dict) else None
+            data = dict(calendar or data)
+            data["lookup_company"] = company
+            data["lookup_slug"] = slug
+            data["lookup_state"] = state
+            return data, errors
+    return None, errors
+
+
+def fetch_calendar_history(calendar_api_id: str, limit: int = 25) -> tuple[list[dict[str, Any]], str | None, str]:
+    params = {"calendar_api_id": calendar_api_id, "pagination_limit": limit, "period": "past"}
+    payload, error, state = api_json("https://api.lu.ma/calendar/get-items", params, "entries")
+    if payload and payload.get("entries"):
+        return payload["entries"], error, state
+    return [], error or "calendar history unavailable", state
+
+
+def event_record(raw: dict[str, Any]) -> dict[str, Any]:
+    event = raw.get("event", {})
+    geo = event.get("geo_address_info") or {}
+    calendar = raw.get("calendar") or {}
+    hosts = raw.get("hosts") or []
+    host_names = []
+    host_profiles = []
+    for host in hosts:
+        person = host.get("user") or host.get("host") or host
+        name = person.get("name") or person.get("full_name") or person.get("username")
+        handle = person.get("twitter_handle") or person.get("x_handle") or person.get("twitter_username")
+        if handle:
+            handle = str(handle).strip().lstrip("@").rstrip("/")
+            if "x.com/" in handle or "twitter.com/" in handle:
+                handle = handle.split("/", 1)[-1]
+        if name:
+            host_names.append(name)
+            host_profiles.append({"name": name, "handle": handle or ""})
+        elif handle:
+            host_profiles.append({"name": handle, "handle": handle})
+    event_url = event.get("url") or ""
+    if event_url and not event_url.startswith("http"):
+        event_url = f"https://luma.com/{event_url}"
+    guest_count = raw.get("guest_count") or raw.get("ticket_count") or 0
+    try:
+        guest_count = int(guest_count)
+    except Exception:
+        guest_count = 0
+    raw_categories = event.get("categories") or event.get("tags") or raw.get("categories") or raw.get("tags") or []
+    if isinstance(raw_categories, (str, dict)):
+        raw_categories = [raw_categories]
+    categories = []
+    for category in raw_categories:
+        if isinstance(category, dict):
+            value = category.get("name") or category.get("label") or category.get("slug")
+        else:
+            value = category
+        if value:
+            categories.append(compact(value, 60))
+    single_category = event.get("category") or raw.get("category")
+    if isinstance(single_category, dict):
+        single_category = single_category.get("name") or single_category.get("label")
+    if single_category:
+        categories.append(compact(single_category, 60))
+    return {
+        "id": raw.get("api_id") or event.get("api_id") or event.get("event_api_id") or str(uuid.uuid4()),
+        "name": event.get("name") or "Untitled event",
+        "url": event_url,
+        "start_at": event.get("start_at"),
+        "end_at": event.get("end_at"),
+        "timezone": event.get("timezone"),
+        "venue": geo.get("description") or geo.get("address") or geo.get("short_address") or "Venue not public",
+        "address": geo.get("full_address") or geo.get("short_address") or geo.get("address") or "",
+        "city": geo.get("city") or "",
+        "host_names": host_names,
+        "host_profiles": host_profiles,
+        "host_handles": list(dict.fromkeys(profile["handle"] for profile in host_profiles if profile["handle"])),
+        "categories": list(dict.fromkeys(categories)),
+        "calendar_name": calendar.get("name") or calendar.get("title") or "",
+        "calendar_description": compact(calendar.get("description_short") or calendar.get("description") or "", 220),
+        "guest_count": guest_count,
+        "cover_url": event.get("cover_url") or event.get("social_image_url") or "",
+        "location_type": event.get("location_type") or "unknown",
+        "source": raw.get("_source") or raw.get("source") or "city discovery",
+    }
+
+
+def score_events(events: list[dict[str, Any]], theme: str, companies: list[str]) -> list[dict[str, Any]]:
+    theme_tokens = tokens(theme)
+    company_tokens = [c.lower() for c in companies]
+    scored = []
+    for item in events:
+        haystack = " ".join(
+            [
+                item.get("name", ""),
+                item.get("calendar_name", ""),
+                item.get("calendar_description", ""),
+                " ".join(item.get("host_names", [])),
+                item.get("venue", ""),
+            ]
+        ).lower()
+        score = 0
+        reasons = []
+        for token in theme_tokens:
+            if token in haystack:
+                score += 4
+                reasons.append(f"matches “{token}”")
+        for company in company_tokens:
+            if company and company in haystack:
+                score += 8
+                reasons.append(f"mentions {company}")
+        if item.get("guest_count", 0) >= 80:
+            score += 2
+            reasons.append(f"{item['guest_count']} attendees")
+        if item.get("location_type") == "offline":
+            score += 1
+        item["score"] = score
+        item["why_relevant"] = "; ".join(reasons[:3]) or "Useful local format, venue or host evidence"
+        scored.append(item)
+    return sorted(scored, key=lambda x: (x["score"], x.get("guest_count", 0)), reverse=True)
+
+
+def select_comparable_events(events: list[dict[str, Any]], companies: list[str], limit: int = 8) -> list[dict[str, Any]]:
+    selected = list(events[:limit])
+    selected_ids = {str(event.get("id")) for event in selected}
+    for company in companies:
+        source = f"partner calendar: {company}".casefold()
+        partner_event = next((event for event in events if event.get("source", "").casefold() == source), None)
+        if partner_event and str(partner_event.get("id")) not in selected_ids:
+            selected.append(partner_event)
+            selected_ids.add(str(partner_event.get("id")))
+    return selected
+
+
+def dedupe_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def event_matches_city(event: dict[str, Any], city: str) -> bool:
+    city_key = normalize_slug(city)
+    if not city_key:
+        return False
+    location_key = normalize_slug(" ".join([event.get("city", ""), event.get("address", ""), event.get("venue", "")]))
+    return city_key in location_key
+
+
+def derive_venues(
+    events: list[dict[str, Any]],
+    city: str,
+    attendees: int,
+    theme: str,
+    partner_companies: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    venues: dict[str, dict[str, Any]] = {}
+    for event in events:
+        address = event.get("address") or ""
+        venue_name = event.get("venue") or ""
+        if not address or "not public" in venue_name.lower():
+            continue
+        key = dedupe_key(address or venue_name)
+        entry = venues.setdefault(
+            key,
+            {
+                "name": venue_name.split(".")[0][:90] or address,
+                "address": address,
+                "city": event.get("city") or "",
+                "capacity": "Unknown — infer from past attendance",
+                "cost": "Ask venue",
+                "fit": "Observed hosting comparable Luma events",
+                "url": "",
+                "evidence": [],
+                "max_attendance": 0,
+                "source_type": "partner-calendar" if event.get("source", "").startswith("partner calendar: ") else "luma",
+                "partner_host_counts": {},
+            },
+        )
+        if event.get("source") == "city discovery":
+            entry["source_type"] = "luma"
+        if event.get("city") and not entry.get("city"):
+            entry["city"] = event["city"]
+        entry["evidence"].append(event.get("name", "Luma event"))
+        entry["max_attendance"] = max(entry["max_attendance"], int(event.get("guest_count") or 0))
+        source = event.get("source", "")
+        if source.startswith("partner calendar: "):
+            company = source.removeprefix("partner calendar: ").strip()
+            if company:
+                entry["partner_host_counts"][company] = entry["partner_host_counts"].get(company, 0) + 1
+    result = list(venues.values())
+    city_key = city.strip().lower()
+    for key, rows in CURATED_VENUES.items():
+        if key in city_key or city_key in key:
+            for row in rows:
+                k = dedupe_key(row["address"])
+                if k not in venues:
+                    item = dict(row)
+                    item.update({"evidence": ["Curated starting point — verify availability"], "max_attendance": 0, "source_type": "curated"})
+                    result.append(item)
+    for venue in result:
+        for company, count in venue.get("partner_host_counts", {}).items():
+            venue["evidence"].append(f"{company} hosted {count} {'event' if count == 1 else 'events'} here")
+        venue["evidence"] = list(dict.fromkeys(venue.get("evidence", [])))
+        numeric_capacity = 0
+        nums = [int(n) for n in re.findall(r"\d+", venue.get("capacity", ""))]
+        if nums:
+            numeric_capacity = max(nums)
+        score = 0
+        if venue.get("source_type") == "luma":
+            score += 5
+        elif venue.get("source_type") == "partner-calendar":
+            score += 1
+        if event_matches_city(venue, city):
+            score += 4
+        if venue.get("max_attendance", 0) >= attendees:
+            score += 4
+        elif numeric_capacity >= attendees:
+            score += 3
+        if any(token in (venue.get("fit", "") + venue.get("name", "")).lower() for token in tokens(theme)):
+            score += 2
+        venue["score"] = score
+        if venue.get("max_attendance"):
+            venue["capacity"] = f"Observed {venue['max_attendance']}+ attendees"
+        venue["verification"] = "Verify date, insurance, AV, staffing, catering and total cost before booking"
+    ranked = sorted(result, key=lambda x: x["score"], reverse=True)
+    shortlist = ranked[:6]
+    protected_companies: set[str] = set()
+    for company in partner_companies or []:
+        if any(venue.get("partner_host_counts", {}).get(company) for venue in shortlist):
+            protected_companies.add(company)
+            continue
+        candidate = next(
+            (venue for venue in ranked if venue.get("partner_host_counts", {}).get(company)),
+            None,
+        )
+        if not candidate:
+            continue
+        replaceable = [
+            index
+            for index, venue in enumerate(shortlist)
+            if not any(venue.get("partner_host_counts", {}).get(name) for name in protected_companies)
+        ]
+        if replaceable:
+            replace_index = min(replaceable, key=lambda index: shortlist[index]["score"])
+            shortlist[replace_index] = candidate
+            shortlist = sorted(shortlist, key=lambda item: item["score"], reverse=True)
+        protected_companies.add(company)
+    return shortlist
+
+
+def collect_web_resources(city: str, theme: str, companies: list[str]) -> tuple[list[dict[str, str]], list[str], dict[str, str]]:
+    company_text = " ".join(companies[:2])
+    queries = [
+        ("luma", f"site:lu.ma {city} {theme} {company_text}".strip()),
+        ("venue", f"{city} {theme} event venue rental"),
+        ("partner", f"{city} {theme} community sponsor meetup {company_text}".strip()),
+    ]
+    resources: list[dict[str, str]] = []
+    errors: list[str] = []
+    health: dict[str, str] = {}
+    for kind, query in queries:
+        rows, error, state = web_search(query, 5)
+        health[kind] = state
+        if error:
+            errors.append(f"{kind}: {error}")
+        for row in rows:
+            row["kind"] = kind
+            resources.append(row)
+    return resources[:16], errors, health
+
+
+def fetch_x_resources(
+    city: str,
+    theme: str,
+    companies: list[str],
+) -> tuple[list[dict[str, str]], list[str], str]:
+    query = f'"{city}" "{theme}" event {" ".join(companies[:2])}'.strip()
+    token = os.environ.get("X_BEARER_TOKEN")
+    if token:
+        payload, error, state = api_json(
+            "https://api.x.com/2/tweets/search/recent",
+            {"query": query, "max_results": 10, "expansions": "author_id", "user.fields": "name,username"},
+            "data",
+            {"Authorization": f"Bearer {token}"},
+        )
+        if payload and isinstance(payload.get("data"), list):
+            users = {
+                user.get("id"): user
+                for user in payload.get("includes", {}).get("users", [])
+                if user.get("id")
+            }
+            resources = []
+            for post in payload["data"]:
+                author = users.get(post.get("author_id"), {})
+                handle = author.get("username")
+                post_id = post.get("id")
+                url = f"https://x.com/{handle}/status/{post_id}" if handle and post_id else "https://x.com"
+                resources.append(
+                    {
+                        "title": compact(post.get("text") or "Recent public X post", 140),
+                        "url": url,
+                        "snippet": compact(post.get("text") or "", 240),
+                        "query": query,
+                        "kind": "x",
+                        "source_state": state,
+                    }
+                )
+            return resources, ([error] if error else []), state
+        if error:
+            errors = [f"x: {error}"]
+        else:
+            errors = ["x: X search returned no usable data"]
+    else:
+        errors = []
+
+    rows, error, state = web_search(f"site:x.com {city} {theme} event {' '.join(companies[:2])}".strip(), 5)
+    if error:
+        errors.append(f"x fallback: {error}")
+    for row in rows:
+        row["kind"] = "x"
+        row["source_state"] = "fallback"
+        row["confidence"] = "exploratory"
+        row["title"] = f"Exploratory lead · {row.get('title', 'X search result')}"
+    return rows, errors, "fallback" if rows else "failed"
+
+
+def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, str]], companies: list[str], city: str) -> list[dict[str, Any]]:
+    partners: dict[str, dict[str, Any]] = {}
+    for company in companies:
+        if not company:
+            continue
+        partners[dedupe_key(company)] = {
+            "name": company,
+            "type": "Requested collaborator",
+            "evidence": ["Named by organizer as a desired partner"],
+            "angle": "Ask for co-hosting, speaker time, credits, venue access or demo judges",
+            "confidence": "high",
+        }
+    for event in events[:10]:
+        for name in [event.get("calendar_name", "")]:
+            if not name or len(name) < 3:
+                continue
+            key = dedupe_key(name)
+            entry = partners.setdefault(
+                key,
+                {
+                    "name": name,
+                    "type": "Luma host/community",
+                    "evidence": [],
+                    "angle": "Potential co-host, community distribution channel or speaker source",
+                    "confidence": "medium",
+                },
+            )
+            entry["evidence"].append(event.get("name", "Luma event"))
+        for host in event.get("host_profiles", []):
+            name = host.get("name")
+            if not name or len(name) < 3:
+                continue
+            key = dedupe_key(name)
+            entry = partners.setdefault(
+                key,
+                {
+                    "name": name,
+                    "type": "Luma host/community",
+                    "evidence": [],
+                    "angle": "Potential co-host, community distribution channel or speaker source",
+                    "confidence": "medium",
+                },
+            )
+            entry["evidence"].append(event.get("name", "Luma event"))
+            if host.get("handle"):
+                entry["x_url"] = f"https://x.com/{host['handle']}"
+    for row in resources:
+        if row.get("kind") != "partner":
+            continue
+        domain = urlparse(row.get("url", "")).netloc.replace("www.", "")
+        if not domain or "duckduckgo" in domain:
+            continue
+        key = dedupe_key(domain)
+        partners.setdefault(
+            key,
+            {
+                "name": domain,
+                "type": "Web-discovered ecosystem resource",
+                "evidence": [row.get("title", "Search result")],
+                "angle": "Research for sponsorship, speakers, venue referrals or community distribution",
+                "confidence": "exploratory",
+            },
+        )
+    output = list(partners.values())
+    for partner in output:
+        partner["evidence"] = list(dict.fromkeys(partner.get("evidence", [])))[:3]
+    return output[:8]
+
+
+def make_outreach(city: str, theme: str, companies: list[str], attendees: int, venues: list[dict[str, Any]], partners: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    venue = venues[0]["name"] if venues else "the shortlisted venue"
+    partner = partners[0]["name"] if partners else (companies[0] if companies else "your team")
+    company_line = ", ".join(companies) if companies else "relevant ecosystem partners"
+    return [
+        {
+            "id": "partner-outreach",
+            "kind": "Partner outreach",
+            "title": f"Ask {partner} to co-host or sponsor",
+            "status": "pending",
+            "why": "Partnerships affect money, distribution and speakers, so the agent drafts but never sends without approval.",
+            "body": f"Hi {partner} team — I'm organizing a {theme} event in {city} for roughly {attendees} builders and operators. Based on comparable Luma events and local ecosystem research, there is a strong fit with {company_line}. Would you be open to a 20-minute conversation about co-hosting, providing a speaker/judge, or supporting venue and catering costs? I can share the one-page brief and draft run of show.",
+        },
+        {
+            "id": "venue-inquiry",
+            "kind": "Venue inquiry",
+            "title": f"Check availability at {venue}",
+            "status": "pending",
+            "why": "A venue inquiry creates a real-world commitment thread; a human must approve the exact dates, budget ceiling and requirements.",
+            "body": f"Hello — I'm exploring {venue} for a {theme} event in {city}. Expected attendance is about {attendees}. Could you share availability in the next 6-10 weeks, rental pricing, included AV/staffing, insurance requirements, catering rules and any blackout dates? We are comparing a shortlist and hope to hold a date this week.",
+        },
+        {
+            "id": "speaker-invites",
+            "kind": "Speaker outreach",
+            "title": "Invite speakers and demo judges",
+            "status": "pending",
+            "why": "Names and personalized notes are suggested from evidence, but sending reputationally sensitive messages stays human-approved.",
+            "body": f"Hi — we're assembling a small speaker and judge bench for a {theme} event in {city}. The format is a focused demo night with practical operator lessons, not a generic panel. Would you be interested in giving a 10-minute talk or judging demos? Happy to send the brief and coordinate around your schedule.",
+        },
+    ]
+
+
+def failure_playbook(source_health: dict[str, str], errors: list[str]) -> list[dict[str, str]]:
+    rows = [
+        {
+            "failure": "Luma page missing, private or rate-limited",
+            "agent_response": "Marks Luma degraded, keeps any parsed evidence, and asks the organizer to upload/export target event links rather than inventing data.",
+        },
+        {
+            "failure": "Web or X search returns weak results",
+            "agent_response": "Shows source health, separates verified evidence from exploratory leads, and queues manual research instead of silently failing.",
+        },
+        {
+            "failure": "Venue capacity, price or availability is unknown",
+            "agent_response": "Blocks booking, creates a venue inquiry approval card, and keeps a backup shortlist.",
+        },
+        {
+            "failure": "Partner does not reply",
+            "agent_response": "Recommends follow-up after three business days and a second contact; no autonomous spam or repeated sending.",
+        },
+    ]
+    if errors:
+        rows.insert(0, {"failure": "Observed in this run", "agent_response": "; ".join(errors[:3])})
+    if source_health.get("x") != "live":
+        rows.append({"failure": "X/Twitter public search is incomplete", "agent_response": "Treats X as a hint source only and labels those leads exploratory."})
+    return rows
+
+
+def combined_source_state(states: list[str], has_data: bool = False) -> str:
+    if not states:
+        return "failed"
+    if "fallback" in states:
+        return "fallback"
+    if "failed" in states and has_data:
+        return "fallback"
+    if "live" in states:
+        return "live"
+    if "cache" in states:
+        return "cache"
+    return "failed"
+
+
+def build_runbook(theme: str, city: str, attendees: int) -> list[dict[str, str]]:
+    return [
+        {"phase": "Today", "action": f"Confirm event thesis: {theme} in {city}; pick one audience promise and one measurable outcome."},
+        {"phase": "Next 24 hours", "action": f"Approve venue and partner outreach; hold two dates; target capacity {attendees}."},
+        {"phase": "Week 1", "action": "Publish Luma page, recruit 3 speakers/demos, open a waitlist, and start sponsor conversations."},
+        {"phase": "Weeks 2-4", "action": "Weekly cohort outreach, partner amplification, speaker confirmations and venue logistics checklist."},
+        {"phase": "Event week", "action": "Run tech check, print run of show, confirm emergency contacts, capture photos/leads and send post-event follow-ups."},
+    ]
+
+
+def create_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    started = time.time()
+    city = compact(payload.get("city") or "Vancouver", 80)
+    theme = compact(payload.get("theme") or "AI agent builder showcase", 140)
+    companies_raw = payload.get("companies") or ""
+    companies = [compact(x, 60) for x in re.split(r"[,;\n]+", companies_raw) if x.strip()][:5]
+    try:
+        attendees = max(20, min(1000, int(payload.get("attendees") or 120)))
+    except Exception:
+        attendees = 120
+    trace: list[dict[str, Any]] = []
+
+    def log(step: str, detail: str, status: str = "done") -> None:
+        trace.append({"step": step, "detail": detail, "status": status, "at": utc_now()})
+
+    log("Understand brief", f"City={city}; theme={theme}; collaborators={', '.join(companies) or 'none'}; audience≈{attendees}")
+    luma = fetch_luma_city(city)
+    raw_events = luma.get("events", [])
+    city_events = score_events([event_record(x) for x in raw_events], theme, companies)
+    if city_events:
+        log("Search Luma city events", f"Parsed {len(city_events)} public events from {luma.get('url')}", "done")
+    else:
+        log("Search Luma city events", "; ".join(luma.get("errors", [])[:2]) or "No public Luma events found", "failed")
+
+    enriched_city_events, detail_errors = enrich_event_records(city_events)
+    detail_states = [event.get("detail_state") for event in enriched_city_events if event.get("detail_state")]
+    luma_detail_state = combined_source_state(detail_states, any(event.get("detail_state") in {"live", "cache"} for event in enriched_city_events))
+    log(
+        "Enrich Luma event details",
+        f"Enriched {sum(1 for event in enriched_city_events if event.get('detail_state') in {'live', 'cache'})} of {len(city_events)} city events with host and attendance details",
+        "done" if luma_detail_state in {"live", "cache"} else "failed",
+    )
+
+    partner_events: list[dict[str, Any]] = []
+    partner_states: list[str] = []
+    partner_errors: list[str] = []
+    for company in companies:
+        calendar, calendar_errors = fetch_company_calendar(company)
+        partner_errors.extend(f"{company}: {error}" for error in calendar_errors)
+        calendar_state = calendar.get("lookup_state", "failed") if calendar else "failed"
+        log(
+            f"Resolve {company} Luma calendar",
+            f"Resolved {calendar.get('name') or calendar.get('title') or calendar.get('api_id')}" if calendar else "No matching public Luma calendar found",
+            "done" if calendar else "failed",
+        )
+        entries: list[dict[str, Any]] = []
+        history_state = "failed"
+        if calendar and calendar.get("api_id"):
+            entries, history_error, history_state = fetch_calendar_history(calendar["api_id"])
+            if history_error:
+                partner_errors.append(f"{company}: {history_error}")
+        partner_states.append(calendar_state)
+        partner_states.append(history_state)
+        for entry in entries:
+            raw = dict(entry)
+            raw["_source"] = f"partner calendar: {company}"
+            partner_events.append(event_record(raw))
+        log(
+            f"Read {company} past calendar events",
+            f"Added {len(entries)} past events from {calendar.get('name') or company}" if entries else "No past events returned",
+            "done" if entries else "failed",
+        )
+
+    scored_partner_events = score_events(partner_events, theme, companies)
+    merged_by_id: dict[str, dict[str, Any]] = {}
+    for event in enriched_city_events + scored_partner_events:
+        merged_by_id.setdefault(str(event.get("id")), event)
+    parsed_events = sorted(
+        merged_by_id.values(),
+        key=lambda event: (event.get("score", 0), event.get("guest_count", 0)),
+        reverse=True,
+    )
+
+    resources, web_errors, web_health = collect_web_resources(city, theme, companies)
+    web_resource_count = len(resources)
+    web_state = combined_source_state(list(web_health.values()), bool(resources))
+    x_resources, x_errors, x_state = fetch_x_resources(city, theme, companies)
+    resources.extend(x_resources)
+    known_handles: dict[str, str] = {}
+    for event in parsed_events:
+        for host in event.get("host_profiles", []):
+            if host.get("handle"):
+                known_handles.setdefault(host["handle"], host.get("name") or host["handle"])
+    for handle, name in known_handles.items():
+        resources.append(
+            {
+                "title": f"Known event host: {name} (@{handle})",
+                "url": f"https://x.com/{handle}",
+                "snippet": "Host account from Luma event details; identity should be verified before outreach.",
+                "kind": "x-host",
+                "source_state": "live" if any(event.get("detail_state") == "live" for event in parsed_events) else "cache",
+            }
+        )
+    resources = resources[:20]
+    log("Search web resources", f"Collected {web_resource_count} web results", "done" if web_resource_count else "failed")
+    log("Search X resources", f"Collected {len(x_resources)} {'exploratory ' if x_state == 'fallback' else ''}X results and {len(known_handles)} known host handles", "done" if x_state != "failed" else "failed")
+    venues = derive_venues(parsed_events, city, attendees, theme, companies)
+    log("Rank venues", f"Ranked {len(venues)} venue candidates using observed attendance, local evidence and fit", "done" if venues else "failed")
+    partners = recommend_partners(parsed_events, resources, companies, city)
+    log("Map partner graph", f"Identified {len(partners)} collaborator/community targets", "done" if partners else "failed")
+
+    partner_state = combined_source_state(partner_states, bool(partner_events))
+    source_health = {
+        "luma_city": luma.get("state", "failed"),
+        "luma_detail": luma_detail_state,
+        "partner_calendars": partner_state,
+        "web": web_state,
+        "x": x_state,
+    }
+    errors = list(luma.get("errors", [])) + detail_errors + partner_errors + web_errors + x_errors
+    approvals = make_outreach(city, theme, companies, attendees, venues, partners)
+    best_event = parsed_events[0] if parsed_events else None
+    best_venue = venues[0] if venues else None
+    company_sentence = ", ".join(companies) if companies else "local ecosystem partners"
+    concept = f"A {attendees}-person {theme} gathering in {city}, co-created with {company_sentence}, using proven local event formats rather than starting from a blank page."
+    if best_event:
+        concept += f" Closest observed comparable: {best_event['name']}."
+    plan = {
+        "id": uuid.uuid4().hex[:10],
+        "created_at": utc_now(),
+        "input": {"city": city, "theme": theme, "companies": companies, "attendees": attendees},
+        "summary": {
+            "concept": concept,
+            "recommended_next_step": "Approve the venue inquiry and partner outreach drafts, then hold a date before publishing the Luma page.",
+            "best_venue": best_venue,
+            "best_comparable": best_event,
+            "confidence": "medium" if parsed_events or resources else "low",
+        },
+        "events": select_comparable_events(parsed_events, companies),
+        "luma_rungs": luma.get("rungs", []),
+        "venues": venues,
+        "partners": partners,
+        "resources": resources,
+        "approvals": approvals,
+        "audit": [],
+        "runbook": build_runbook(theme, city, attendees),
+        "failure_playbook": failure_playbook(source_health, errors),
+        "source_health": source_health,
+        "agent_trace": trace,
+        "demo_pitch": {
+            "impact": "Turns weeks of scattered event research into an evidence-backed operating plan for a clear user: community and startup event organizers.",
+            "agentic": "Plans, calls Luma/web connectors, ranks venues and partners, drafts outreach, decides when human approval is required, and degrades safely when sources fail.",
+            "innovation": "Uses the local event graph as institutional memory: what worked before becomes the starting point for the next event.",
+        },
+        "duration_ms": int((time.time() - started) * 1000),
+    }
+    save_plan(plan)
+    return plan
+
+
+async def home(request):
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+async def api_plan(request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    try:
+        plan = create_plan(payload)
+        return JSONResponse(plan)
+    except Exception as exc:
+        return JSONResponse(
+            {
+                "error": "The agent hit an unexpected failure before it could produce a plan.",
+                "detail": exc.__class__.__name__,
+                "failure_handling": "No outreach was sent and no booking action was taken. Retry, or narrow the city/theme inputs.",
+            },
+            status_code=500,
+        )
+
+
+async def api_get_plan(request):
+    plan_id = request.path_params["plan_id"]
+    plan = read_plans().get(plan_id)
+    if not plan:
+        return JSONResponse({"error": "Plan not found"}, status_code=404)
+    return JSONResponse(plan)
+
+
+async def api_decision(request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    plan_id = payload.get("plan_id")
+    item_id = payload.get("item_id")
+    decision = payload.get("decision")
+    if decision not in {"approved", "rejected", "edited"}:
+        return JSONResponse({"error": "Decision must be approved, rejected or edited"}, status_code=400)
+    plans = read_plans()
+    plan = plans.get(plan_id)
+    if not plan:
+        return JSONResponse({"error": "Plan not found"}, status_code=404)
+    found = None
+    for item in plan.get("approvals", []):
+        if item.get("id") == item_id:
+            found = item
+            break
+    if not found:
+        return JSONResponse({"error": "Approval item not found"}, status_code=404)
+    if decision == "approved":
+        found["status"] = "approved — ready to send"
+        found["decision"] = "approved"
+    else:
+        found["status"] = decision
+        found["decision"] = decision
+    found["decided_at"] = utc_now()
+    if decision == "edited" and payload.get("body"):
+        found["body"] = compact(payload.get("body"), 1800)
+    plan.setdefault("audit", []).append(
+        {
+            "at": found["decided_at"],
+            "action": decision,
+            "item_id": item_id,
+            "title": found.get("title", ""),
+            "note": (
+                "Approved for a human to send; no message was sent."
+                if decision == "approved"
+                else "Draft edited; no message was sent."
+                if decision == "edited"
+                else "Draft rejected; no message was sent."
+            ),
+        }
+    )
+    write_plans(plans)
+    return JSONResponse({"ok": True, "approval": found, "plan_id": plan_id})
+
+
+def parse_message_brief(text: str) -> dict[str, Any]:
+    text = compact(text, 1200)
+    parts = [compact(part, 140) for part in re.split(r"\s*(?:/|\||\n)\s*", text) if part.strip()]
+    if len(parts) >= 3:
+        return {"city": parts[0], "theme": parts[1], "companies": parts[2]}
+    if len(parts) == 2:
+        return {"city": parts[0], "theme": parts[1], "companies": ""}
+    match = re.search(
+        r"\bin\s+(?P<city>[^,.;]+?)\s+(?:for|about|on)\s+(?P<theme>[^,.;]+?)(?:\s+with\s+(?P<companies>.+))?$",
+        text,
+        re.IGNORECASE,
+    )
+    if match:
+        return {
+            "city": match.group("city").strip(),
+            "theme": match.group("theme").strip(),
+            "companies": (match.group("companies") or "").strip(),
+        }
+    return {"city": "Vancouver", "theme": text or "AI agent builder showcase", "companies": ""}
+
+
+async def api_message(request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    text = payload.get("text", "")
+    if not isinstance(text, str) or not text.strip():
+        return JSONResponse({"error": "text is required"}, status_code=400)
+    plan = create_plan(parse_message_brief(text))
+    plan_url = str(request.url_for("get_plan", plan_id=plan["id"]))
+    return JSONResponse(
+        {
+            "reply": f"Plan ready for {plan['input']['city']}: {plan['input']['theme']}. Review it here: {plan_url}",
+            "plan_id": plan["id"],
+            "plan_url": plan_url,
+        }
+    )
+
+
+routes = [
+    Route("/", home),
+    Route("/api/plan", api_plan, methods=["POST"]),
+    Route("/api/plan/{plan_id}", api_get_plan, methods=["GET"], name="get_plan"),
+    Route("/api/decision", api_decision, methods=["POST"]),
+    Route("/api/message", api_message, methods=["POST"]),
+    Mount("/static", app=StaticFiles(directory=STATIC_DIR), name="static"),
+]
+
+middleware = [Middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])]
+app = Starlette(debug=False, routes=routes, middleware=middleware)

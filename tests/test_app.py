@@ -1,0 +1,238 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import app
+
+
+def event_payload(event_id, name, venue, address, host, handle, guest_count):
+    return {
+        "api_id": event_id,
+        "event": {
+            "api_id": event_id,
+            "name": name,
+            "url": f"https://luma.com/{event_id}",
+            "start_at": "2024-03-15T18:00:00Z",
+            "geo_address_info": {
+                "description": venue,
+                "full_address": address,
+                "city": "Vancouver",
+            },
+            "location_type": "offline",
+            "categories": [{"name": "AI"}],
+        },
+        "hosts": [{"name": host, "twitter_handle": handle}],
+        "calendar": {"name": "Local Builders"},
+        "guest_count": guest_count,
+    }
+
+
+def offline_plan_patches():
+    city_events = [event_payload("city-event", "Agents Demo Night", "Harbour Hall", "10 Water St, Vancouver", "City Host", "cityhost", 90)]
+    calendar_events = {
+        "cal-cognition": [event_payload("past-cognition", "Cognition AI Meetup", "Harbour Hall", "10 Water St, Vancouver", "Cognition Host", "coghost", 70)],
+        "cal-devin": [event_payload("past-devin", "Devin Builder Night", "Forge Studio", "55 Main St, Vancouver", "Devin Host", "devhost", 80)],
+    }
+    return [
+        patch("app.fetch_luma_city", return_value={"events": city_events, "errors": [], "url": "https://luma.com/vancouver", "rungs": ["keyless discovery"], "state": "live"}),
+        patch("app.enrich_event_records", side_effect=lambda records: (records, [])),
+        patch(
+            "app.fetch_company_calendar",
+            side_effect=lambda company: (
+                {"api_id": f"cal-{company.lower()}", "name": f"{company} calendar", "lookup_state": "live"},
+                [],
+            ),
+        ),
+        patch(
+            "app.fetch_calendar_history",
+            side_effect=lambda calendar_id: (calendar_events[calendar_id], None, "live"),
+        ),
+        patch(
+            "app.collect_web_resources",
+            return_value=(
+                [{"title": "Community venue guide", "url": "https://example.com/venues", "snippet": "Local spaces", "kind": "venue"}],
+                [],
+                {"luma": "live", "venue": "live", "partner": "live"},
+            ),
+        ),
+        patch(
+            "app.fetch_x_resources",
+            return_value=(
+                [{"title": "Exploratory X lead", "url": "https://x.com/search", "snippet": "Public conversation", "kind": "x"}],
+                [],
+                "fallback",
+            ),
+        ),
+        patch("app.save_plan"),
+    ]
+
+
+class AppTests(unittest.TestCase):
+    def test_api_json_replays_cached_success_after_request_failure(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(app, "CACHE_DIR", Path(temp_dir)):
+                response = SimpleNamespace(status_code=200, json=lambda: {"place": {"api_id": "place-1"}})
+                with patch.object(app.requests, "get", return_value=response):
+                    live, live_error, live_state = app.api_json("https://example.test/place", {"slug": "vancouver"}, "place")
+                with patch.object(app.requests, "get", side_effect=ConnectionError):
+                    cached, cached_error, cached_state = app.api_json("https://example.test/place", {"slug": "vancouver"}, "place")
+
+        self.assertEqual(live_state, "live")
+        self.assertIsNone(live_error)
+        self.assertEqual(cached_state, "cache")
+        self.assertIn("replayed cached response", cached_error)
+        self.assertEqual(cached, {"place": {"api_id": "place-1"}})
+
+    def test_fetch_company_calendar_unwraps_public_calendar_record(self):
+        payload = {
+            "kind": "calendar",
+            "data": {
+                "calendar": {
+                    "api_id": "cal-public-1",
+                    "name": "Cognition",
+                    "twitter_handle": "cognition",
+                },
+                "upcoming": {"entries": []},
+            },
+        }
+        with patch("app.api_json", return_value=(payload, None, "live")):
+            calendar, errors = app.fetch_company_calendar("Cognition")
+
+        self.assertEqual(calendar["api_id"], "cal-public-1")
+        self.assertEqual(calendar["lookup_state"], "live")
+        self.assertEqual(errors, [])
+
+    def test_x_connector_uses_bearer_api_when_configured(self):
+        payload = {
+            "data": [{"id": "tweet-1", "author_id": "user-1", "text": "A local AI builder event"}],
+            "includes": {"users": [{"id": "user-1", "username": "builder"}]},
+        }
+        with patch.dict("os.environ", {"X_BEARER_TOKEN": "test-token"}):
+            with patch("app.api_json", return_value=(payload, None, "live")) as api_call:
+                resources, errors, state = app.fetch_x_resources("Vancouver", "AI agents", ["Cognition"])
+
+        self.assertEqual(state, "live")
+        self.assertEqual(errors, [])
+        self.assertEqual(resources[0]["url"], "https://x.com/builder/status/tweet-1")
+        self.assertEqual(api_call.call_args.args[0], "https://api.x.com/2/tweets/search/recent")
+        self.assertEqual(api_call.call_args.args[1]["max_results"], 10)
+        self.assertEqual(api_call.call_args.args[3], {"Authorization": "Bearer test-token"})
+
+    def test_x_connector_marks_web_fallback_exploratory(self):
+        web_rows = [{"title": "AI event thread", "url": "https://x.com/example", "snippet": "A post", "query": "site:x.com"}]
+        with patch.dict("os.environ", {}, clear=True):
+            with patch("app.web_search", return_value=(web_rows, None, "live")):
+                resources, errors, state = app.fetch_x_resources("Vancouver", "AI agents", [])
+
+        self.assertEqual(state, "fallback")
+        self.assertEqual(errors, [])
+        self.assertEqual(resources[0]["source_state"], "fallback")
+        self.assertEqual(resources[0]["confidence"], "exploratory")
+        self.assertTrue(resources[0]["title"].startswith("Exploratory lead"))
+
+    def test_comparable_event_selection_keeps_requested_partner_history(self):
+        events = [{"id": f"city-{index}", "source": "city discovery"} for index in range(8)]
+        events.extend(
+            [
+                {"id": "cognition-history", "source": "partner calendar: Cognition"},
+                {"id": "devin-history", "source": "partner calendar: Devin"},
+            ]
+        )
+
+        selected = app.select_comparable_events(events, ["Cognition", "Devin"])
+
+        self.assertEqual(len(selected), 10)
+        self.assertIn("cognition-history", [event["id"] for event in selected])
+        self.assertIn("devin-history", [event["id"] for event in selected])
+
+    def test_offline_create_plan_returns_expected_sections_and_partner_history(self):
+        with ExitStack() as stack:
+            for mocked in offline_plan_patches():
+                stack.enter_context(mocked)
+            plan = app.create_plan(
+                {
+                    "city": "Vancouver",
+                    "theme": "AI agents hackathon",
+                    "companies": "Cognition, Devin",
+                    "attendees": 120,
+                }
+            )
+
+        for key in ("events", "venues", "partners", "resources", "approvals", "audit", "runbook", "failure_playbook", "source_health", "agent_trace", "luma_rungs"):
+            self.assertIn(key, plan)
+        self.assertTrue(plan["events"])
+        self.assertTrue(plan["venues"])
+        self.assertTrue(plan["partners"])
+        self.assertTrue(plan["approvals"])
+        self.assertEqual(
+            set(plan["source_health"]),
+            {"luma_city", "luma_detail", "partner_calendars", "web", "x"},
+        )
+        past_partner_events = [event for event in plan["events"] if event["source"].startswith("partner calendar:")]
+        self.assertEqual(len(past_partner_events), 2)
+        venue_evidence = [evidence for venue in plan["venues"] for evidence in venue["evidence"]]
+        self.assertTrue(any("Cognition hosted" in evidence for evidence in venue_evidence))
+        self.assertTrue(any("Devin hosted" in evidence for evidence in venue_evidence))
+        self.assertIn("AI", past_partner_events[0]["categories"])
+        self.assertTrue(past_partner_events[0]["host_handles"])
+        host_partner = next(partner for partner in plan["partners"] if partner["name"] == "Cognition Host")
+        self.assertEqual(host_partner["x_url"], "https://x.com/coghost")
+
+    def test_approval_endpoint_records_audit_and_never_marks_sent(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(app, "PLANS_FILE", Path(temp_dir) / "plans.json"))
+                for mocked in offline_plan_patches():
+                    stack.enter_context(mocked)
+                plan = app.create_plan(
+                    {"city": "Vancouver", "theme": "AI agents", "companies": "Cognition, Devin", "attendees": 120}
+                )
+            app.write_plans({plan["id"]: plan})
+
+            class Request:
+                def __init__(self, payload):
+                    self.payload = payload
+
+                async def json(self):
+                    return self.payload
+
+            approved = asyncio.run(
+                app.api_decision(
+                    Request(
+                        {
+                            "plan_id": plan["id"],
+                            "item_id": plan["approvals"][0]["id"],
+                            "decision": "approved",
+                        }
+                    )
+                )
+            )
+            approved_body = json.loads(approved.body)
+            self.assertEqual(approved.status_code, 200)
+            self.assertEqual(approved_body["approval"]["status"], "approved — ready to send")
+            saved = app.read_plans()[plan["id"]]
+            self.assertEqual(saved["audit"][-1]["action"], "approved")
+            self.assertIn("no message was sent", saved["audit"][-1]["note"])
+
+            rejected_sent = asyncio.run(
+                app.api_decision(
+                    Request(
+                        {
+                            "plan_id": plan["id"],
+                            "item_id": plan["approvals"][0]["id"],
+                            "decision": "sent",
+                        }
+                    )
+                )
+            )
+            self.assertEqual(rejected_sent.status_code, 400)
+            self.assertNotEqual(app.read_plans()[plan["id"]]["approvals"][0]["status"], "sent")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f5f0">
+    <title>Event Organizer Agent</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Event Organizer Agent home">
+          <span class="brand-mark" aria-hidden="true">eo</span>
+          <span>Event Organizer Agent</span>
+        </a>
+        <div class="topbar-note"><span class="status-dot"></span> Research-to-runbook workspace</div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">COMMUNITY EVENTS, WITH A CO-PILOT</p>
+            <h1>Build the room<br><span>worth showing up for.</span></h1>
+            <p class="hero-lede">Turn a city, a big idea, and a few collaborators into an evidence-backed event plan. Research is automated. Real-world commitments stay yours.</p>
+            <div class="hero-proof">
+              <span><b>01</b> Find what worked</span>
+              <span><b>02</b> Map the people</span>
+              <span><b>03</b> Approve the next move</span>
+            </div>
+          </div>
+          <aside class="brief-card">
+            <div class="card-heading">
+              <div><p class="eyebrow">START WITH A BRIEF</p><h2>Your event, in four inputs</h2></div>
+              <span class="sparkle" aria-hidden="true">✳</span>
+            </div>
+            <form id="brief-form">
+              <label for="city">City <span>Where should it happen?</span></label>
+              <input id="city" name="city" value="Vancouver" autocomplete="address-level2" required>
+
+              <label for="theme">Theme <span>What brings people together?</span></label>
+              <input id="theme" name="theme" value="AI agents hackathon" required>
+
+              <label for="companies">Partners <span>Separate names with commas</span></label>
+              <input id="companies" name="companies" value="Cognition, Devin" placeholder="Cognition, Devin">
+
+              <label for="attendees">Expected attendees <span>Approximate is fine</span></label>
+              <input id="attendees" name="attendees" type="number" min="20" max="1000" value="120" required>
+
+              <button class="primary-button" id="run-button" type="submit">
+                <span>Build my event plan</span><span aria-hidden="true">↗</span>
+              </button>
+              <p class="form-footnote">No outreach is sent. You stay in control of every commitment.</p>
+            </form>
+          </aside>
+        </section>
+
+        <section id="results" class="results hidden" aria-live="polite">
+          <div class="result-heading">
+            <div>
+              <p class="eyebrow">YOUR AGENT'S WORKSPACE</p>
+              <h2 id="result-title">Your event plan</h2>
+              <p id="result-subtitle" class="muted"></p>
+            </div>
+            <span class="plan-pill" id="plan-id"></span>
+          </div>
+
+          <section class="panel trace-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">MULTI-STEP RESEARCH</p><h3>Agent trace</h3></div>
+              <span id="trace-count" class="count-pill"></span>
+            </div>
+            <div id="trace-list" class="trace-list"></div>
+          </section>
+
+          <section class="health-section">
+            <div class="section-heading compact-heading">
+              <div><p class="eyebrow">TRANSPARENT SOURCES</p><h3>Source health</h3></div>
+              <span class="muted small">A fallback is a signal, not a silent substitution.</span>
+            </div>
+            <div id="health-list" class="health-list"></div>
+          </section>
+
+          <section class="panel concept-panel">
+            <div class="concept-icon" aria-hidden="true">✳</div>
+            <div><p class="eyebrow">THE EVENT CONCEPT</p><h3 id="concept-title"></h3><p id="concept-text"></p></div>
+            <div class="concept-next"><span>RECOMMENDED NEXT STEP</span><p id="next-step"></p></div>
+          </section>
+
+          <div class="content-grid">
+            <section class="panel section-panel events-panel">
+              <div class="section-heading">
+                <div><p class="eyebrow">LOCAL MEMORY</p><h3>Comparable events</h3></div>
+                <span id="event-count" class="count-pill"></span>
+              </div>
+              <div id="event-list" class="stack-list"></div>
+            </section>
+
+            <section class="panel section-panel venue-panel">
+              <div class="section-heading">
+                <div><p class="eyebrow">SHORTLIST, NOT A BOOKING</p><h3>Venue shortlist</h3></div>
+                <span id="venue-count" class="count-pill"></span>
+              </div>
+              <div id="venue-list" class="stack-list"></div>
+            </section>
+          </div>
+
+          <section class="panel section-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">PEOPLE + DISTRIBUTION</p><h3>Partner graph</h3></div>
+              <span id="partner-count" class="count-pill"></span>
+            </div>
+            <div id="partner-list" class="partner-grid"></div>
+          </section>
+
+          <section class="panel section-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">OPEN WEB + X</p><h3>Research resources</h3></div>
+              <span id="resource-count" class="count-pill"></span>
+            </div>
+            <div id="resource-list" class="resource-grid"></div>
+          </section>
+
+          <section class="panel section-panel approval-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">HUMAN IN THE LOOP</p><h3>Approval queue</h3></div>
+              <span class="approval-note"><span aria-hidden="true">⌁</span> Drafts only · nothing sends automatically</span>
+            </div>
+            <div id="approval-list" class="approval-grid"></div>
+          </section>
+
+          <div class="content-grid">
+            <section class="panel section-panel">
+              <div class="section-heading"><div><p class="eyebrow">FROM IDEA TO DOORS OPEN</p><h3>Runbook</h3></div></div>
+              <div id="runbook-list" class="runbook-list"></div>
+            </section>
+            <section class="panel section-panel">
+              <div class="section-heading"><div><p class="eyebrow">DEGRADE SAFELY</p><h3>Failure playbook</h3></div></div>
+              <div id="failure-list" class="failure-list"></div>
+            </section>
+          </div>
+
+          <section class="panel section-panel audit-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">ACCOUNTABILITY</p><h3>Audit log</h3></div>
+              <span id="audit-count" class="count-pill"></span>
+            </div>
+            <div id="audit-list" class="audit-list"></div>
+          </section>
+        </section>
+
+        <div id="notice" class="notice hidden" role="status"></div>
+      </main>
+
+      <footer>
+        <span>Event Organizer Agent <span class="footer-separator">·</span> Evidence first. Humans decide.</span>
+        <a href="https://app.devin.ai/sessions/e12ac4ecb77a43838aa91887d94c05e2" target="_blank" rel="noreferrer">Request changes <span aria-hidden="true">↗</span></a>
+      </footer>
+    </div>
+  </body>
+</html>
