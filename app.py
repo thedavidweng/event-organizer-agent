@@ -555,7 +555,9 @@ def select_comparable_events(events: list[dict[str, Any]], companies: list[str],
 
 
 def dedupe_key(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", text.lower())
+    value = str(text)
+    key = re.sub(r"[\W_]+", "", value.casefold(), flags=re.UNICODE)
+    return key or value.strip().casefold()
 
 
 def event_matches_city(event: dict[str, Any], city: str) -> bool:

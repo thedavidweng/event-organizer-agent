@@ -332,6 +332,16 @@ class AppTests(unittest.TestCase):
         self.assertNotIn("Observed", venue["capacity"])
         self.assertTrue(any(line.startswith("upcoming: 1") for line in venue["evidence"]))
 
+    def test_unicode_partner_names_remain_distinct_in_graph_and_outreach(self):
+        companies = ["腾讯", "百度"]
+        partners = app.recommend_partners([], [], companies, "Vancouver")
+        outreach = app.make_outreach("Vancouver", "AI agents", companies, 120, [], partners)
+
+        self.assertNotEqual(app.dedupe_key(companies[0]), app.dedupe_key(companies[1]))
+        self.assertEqual([partner["name"] for partner in partners], companies)
+        self.assertIn("腾讯", outreach[0]["title"])
+        self.assertIn("腾讯, 百度", outreach[0]["body"])
+
     def test_offline_create_plan_returns_expected_sections_and_partner_history(self):
         with ExitStack() as stack:
             for mocked in offline_plan_patches():
