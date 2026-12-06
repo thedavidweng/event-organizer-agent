@@ -1522,6 +1522,15 @@ class AppTests(unittest.TestCase):
                 self.assertFalse(any("SkyTrain" in item["action"] for item in runbook))
                 self.assertFalse(any("Luma's Vancouver city calendar" in item["action"] for item in runbook))
 
+    def test_full_canadian_vancouver_name_gets_curated_partners_and_logistics(self):
+        city = "Vancouver, BC, Canada"
+        partners = app.recommend_partners([], [], [], city)
+        runbook = app.build_runbook("AI agents", city, 120)
+
+        self.assertTrue(app.is_vancouver_city(city))
+        self.assertTrue(any(partner["confidence"] == "curated" for partner in partners))
+        self.assertTrue(any("SkyTrain" in item["action"] for item in runbook))
+
 
 if __name__ == "__main__":
     unittest.main()

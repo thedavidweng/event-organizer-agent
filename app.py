@@ -393,7 +393,13 @@ def normalize_slug(text: str) -> str:
 
 
 def is_vancouver_city(city: str) -> bool:
-    return normalize_slug(city) in {"vancouver", "vancouver-bc", "vancouver-british-columbia"}
+    slug = normalize_slug(city)
+    if slug == "vancouver":
+        return True
+    return slug.startswith("vancouver-") and all(
+        token in {"bc", "british", "columbia", "canada", "ca"}
+        for token in slug.split("-")[1:]
+    )
 
 
 def tokens(text: str) -> list[str]:
