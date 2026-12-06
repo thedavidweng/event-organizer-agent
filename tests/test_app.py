@@ -1541,6 +1541,30 @@ class AppTests(unittest.TestCase):
         self.assertFalse(any(partner["confidence"] == "curated" for partner in partners))
         self.assertFalse(any("SkyTrain" in item["action"] for item in runbook))
 
+    def test_truncated_exploratory_partner_does_not_block_curated_domain(self):
+        resources = [
+            {
+                "kind": "partner",
+                "url": f"https://research-{index}.example.org/",
+                "title": f"Research partner {index}",
+            }
+            for index in range(8)
+        ]
+        resources.append(
+            {
+                "kind": "partner",
+                "url": "https://www.wearebctech.com/",
+                "title": "BC Tech Association",
+            }
+        )
+
+        partners = app.recommend_partners([], resources, [], "Vancouver")
+
+        self.assertEqual(len(partners), 11)
+        self.assertNotIn("wearebctech.com", [partner["name"] for partner in partners])
+        self.assertEqual(partners[8]["name"], "BC Tech Association")
+        self.assertEqual(partners[8]["confidence"], "curated")
+
 
 if __name__ == "__main__":
     unittest.main()

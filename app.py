@@ -1164,14 +1164,15 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
         partner["evidence"] = list(dict.fromkeys(partner.get("evidence", [])))[:3]
     evidence_partners = [partner for partner in output if partner.get("confidence") != "exploratory"]
     exploratory_partners = [partner for partner in output if partner.get("confidence") == "exploratory"]
+    ranked_partners = (evidence_partners + exploratory_partners)[:8]
     curated_partners = []
     existing_keys = {
         dedupe_key(partner.get("name", ""))
-        for partner in output
+        for partner in ranked_partners
     }
     existing_keys.update(
         dedupe_key(urlparse(partner.get("url", "")).netloc.removeprefix("www."))
-        for partner in output
+        for partner in ranked_partners
         if partner.get("url")
     )
     if is_vancouver_city(city):
@@ -1192,7 +1193,6 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
             existing_keys.update((name_key, domain_key))
             if len(curated_partners) == 3:
                 break
-    ranked_partners = (evidence_partners + exploratory_partners)[:8]
     return ranked_partners + curated_partners
 
 
