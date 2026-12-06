@@ -102,6 +102,38 @@ CURATED_VENUES = {
             "fit": "Startup, AI, founder and investor programming",
             "url": "https://www.launchacademy.ca/",
         },
+        {
+            "name": "SFU Harbour Centre",
+            "address": "515 W Hastings St, Vancouver, BC",
+            "capacity": "50-300",
+            "cost": "$$",
+            "fit": "Conferences, talks and workshops downtown",
+            "url": "https://www.sfu.ca/sfu-community/harbour-centre.html",
+        },
+        {
+            "name": "UBC Robson Square",
+            "address": "800 Robson St, Vancouver, BC",
+            "capacity": "40-350",
+            "cost": "$$",
+            "fit": "Lectures, panels and civic tech",
+            "url": "https://robsonsquare.ubc.ca/",
+        },
+        {
+            "name": "BCIT Downtown Campus",
+            "address": "555 Seymour St, Vancouver, BC",
+            "capacity": "30-200",
+            "cost": "$$",
+            "fit": "Hands-on workshops and bootcamps",
+            "url": "https://www.bcit.ca/",
+        },
+        {
+            "name": "Vancouver Convention Centre",
+            "address": "1055 Canada Pl, Vancouver, BC",
+            "capacity": "300-1000+",
+            "cost": "$$$$",
+            "fit": "Flagship conferences and large expos",
+            "url": "https://www.vancouverconventioncentre.com/",
+        },
     ],
     "san francisco": [
         {
@@ -141,6 +173,16 @@ CURATED_VENUES = {
             "url": "https://civichall.org/",
         }
     ],
+}
+
+CURATED_PARTNERS = {
+    "vancouver": [
+        {"name": "BC Tech Association", "url": "https://wearebctech.com/"},
+        {"name": "Launch Academy", "url": "https://www.launchacademy.ca/"},
+        {"name": "SFU VentureLabs", "url": "https://www.venturelabs.ca/"},
+        {"name": "Spring Activator", "url": "https://www.spring.is/"},
+        {"name": "Innovate BC", "url": "https://innovatebc.ca/"},
+    ]
 }
 
 CITY_SUGGESTIONS = sorted(set(CURATED_VENUES) | {"toronto", "london", "berlin", "los angeles", "austin", "boston"})
@@ -348,6 +390,16 @@ def normalize_slug(text: str) -> str:
     text = text.strip().lower()
     text = re.sub(r"[^a-z0-9]+", "-", text)
     return text.strip("-")
+
+
+def is_vancouver_city(city: str) -> bool:
+    slug = normalize_slug(str(city).replace(".", ""))
+    if slug == "vancouver":
+        return True
+    return slug.startswith("vancouver-") and all(
+        token in {"bc", "british", "columbia", "canada", "ca"}
+        for token in slug.split("-")[1:]
+    )
 
 
 def tokens(text: str) -> list[str]:
@@ -880,7 +932,12 @@ def derive_venues(
     result = list(venues.values())
     city_key = city.strip().lower()
     for key, rows in CURATED_VENUES.items():
-        if key in city_key or city_key in key:
+        matches_city = (
+            is_vancouver_city(city)
+            if key == "vancouver"
+            else key in city_key or city_key in key
+        )
+        if matches_city:
             for row in rows:
                 k = dedupe_key(row["address"])
                 if k not in venues:
@@ -915,7 +972,18 @@ def derive_venues(
         if venue.get("max_attendance"):
             venue["capacity"] = f"Observed {venue['max_attendance']}+ attendees"
         venue["verification"] = "Verify date, insurance, AV, staffing, catering and total cost before booking"
-    ranked = sorted(result, key=lambda x: x["score"], reverse=True)
+    def venue_rank(venue: dict[str, Any]) -> tuple[int, int, int, int]:
+        if venue.get("source_type") != "curated":
+            return 1, venue["score"], 0, 0
+        capacity = [int(number) for number in re.findall(r"\d+", venue.get("capacity", ""))]
+        if len(capacity) < 2:
+            return 0, 0, -10**9, venue["score"]
+        lower, upper = capacity[:2]
+        if lower <= attendees <= upper:
+            return 0, 1, 0, venue["score"]
+        return 0, 0, -min(abs(attendees - lower), abs(attendees - upper)), venue["score"]
+
+    ranked = sorted(result, key=venue_rank, reverse=True)
     shortlist = ranked[:6]
     protected_companies: set[str] = set()
     for company in partner_companies or []:
@@ -936,7 +1004,7 @@ def derive_venues(
         if replaceable:
             replace_index = min(replaceable, key=lambda index: shortlist[index]["score"])
             shortlist[replace_index] = candidate
-            shortlist = sorted(shortlist, key=lambda item: item["score"], reverse=True)
+            shortlist = sorted(shortlist, key=venue_rank, reverse=True)
         protected_companies.add(company)
     return shortlist
 
@@ -1042,7 +1110,7 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
     local_events = [event for event in events if event_matches_city(event, city)]
     for event in local_events[:10]:
         for name in [event.get("calendar_name", "")]:
-            if not name or len(name) < 3:
+            if not name or len(name) < 3 or name.strip().lower() == "personal":
                 continue
             key = dedupe_key(name)
             entry = partners.setdefault(
@@ -1094,7 +1162,38 @@ def recommend_partners(events: list[dict[str, Any]], resources: list[dict[str, s
     output = list(partners.values())
     for partner in output:
         partner["evidence"] = list(dict.fromkeys(partner.get("evidence", [])))[:3]
-    return output[:8]
+    evidence_partners = [partner for partner in output if partner.get("confidence") != "exploratory"]
+    exploratory_partners = [partner for partner in output if partner.get("confidence") == "exploratory"]
+    ranked_partners = (evidence_partners + exploratory_partners)[:8]
+    curated_partners = []
+    existing_keys = {
+        dedupe_key(partner.get("name", ""))
+        for partner in ranked_partners
+    }
+    existing_keys.update(
+        dedupe_key(urlparse(partner.get("url", "")).netloc.removeprefix("www."))
+        for partner in ranked_partners
+        if partner.get("url")
+    )
+    if is_vancouver_city(city):
+        for candidate in CURATED_PARTNERS["vancouver"]:
+            name_key = dedupe_key(candidate["name"])
+            domain_key = dedupe_key(urlparse(candidate["url"]).netloc.removeprefix("www."))
+            if name_key in existing_keys or domain_key in existing_keys:
+                continue
+            curated_partners.append(
+                {
+                    **candidate,
+                    "type": "Vancouver ecosystem (curated)",
+                    "evidence": ["Curated local ecosystem lead — verify fit and contacts"],
+                    "angle": "Potential local introduction; confirm fit and public contact before outreach",
+                    "confidence": "curated",
+                }
+            )
+            existing_keys.update((name_key, domain_key))
+            if len(curated_partners) == 3:
+                break
+    return ranked_partners + curated_partners
 
 
 def make_outreach(
@@ -1200,13 +1299,22 @@ def combined_source_state(states: list[str], has_data: bool = False) -> str:
 
 
 def build_runbook(theme: str, city: str, attendees: int) -> list[dict[str, str]]:
-    return [
+    runbook = [
         {"phase": "Today", "action": f"Confirm event thesis: {theme} in {city}; pick one audience promise and one measurable outcome."},
         {"phase": "Next 24 hours", "action": f"Approve venue and partner outreach; hold two dates; target capacity {attendees}."},
         {"phase": "Week 1", "action": "Publish Luma page, recruit 3 speakers/demos, open a waitlist, and start sponsor conversations."},
         {"phase": "Weeks 2-4", "action": "Weekly cohort outreach, partner amplification, speaker confirmations and venue logistics checklist."},
         {"phase": "Event week", "action": "Run tech check, print run of show, confirm emergency contacts, capture photos/leads and send post-event follow-ups."},
     ]
+    if is_vancouver_city(city):
+        runbook.insert(
+            1,
+            {
+                "phase": "Local logistics",
+                "action": "Favour venues a short walk from SkyTrain (Waterfront, Granville, Main Street–Science World); plan for rain Oct–Apr with coat check and a covered line-up; cross-post to Luma's Vancouver city calendar.",
+            },
+        )
+    return runbook
 
 
 def create_plan(payload: dict[str, Any]) -> dict[str, Any]:

@@ -765,7 +765,11 @@ class AppTests(unittest.TestCase):
         self.assertTrue(venues)
         self.assertFalse(any("San Francisco" in venue.get("address", "") for venue in venues))
         self.assertFalse(any(venue.get("name") == "The Pearl" for venue in venues))
-        self.assertEqual([partner["name"] for partner in partners], ["Cognition", "Devin"])
+        self.assertEqual([partner["name"] for partner in partners[:2]], ["Cognition", "Devin"])
+        self.assertEqual(
+            [partner["name"] for partner in partners[2:]],
+            ["BC Tech Association", "Launch Academy", "SFU VentureLabs"],
+        )
         self.assertTrue(
             any("Format evidence: Cognition San Francisco Meetup" in item for item in partners[0]["evidence"])
         )
@@ -872,7 +876,11 @@ class AppTests(unittest.TestCase):
         outreach = app.make_outreach("Vancouver", "AI agents", companies, 120, [], partners)
 
         self.assertNotEqual(app.dedupe_key(companies[0]), app.dedupe_key(companies[1]))
-        self.assertEqual([partner["name"] for partner in partners], companies)
+        self.assertEqual([partner["name"] for partner in partners[:2]], companies)
+        self.assertEqual(
+            [partner["name"] for partner in partners[2:]],
+            ["BC Tech Association", "Launch Academy", "SFU VentureLabs"],
+        )
         self.assertIn("腾讯", outreach[0]["title"])
         self.assertIn("腾讯, 百度", outreach[0]["body"])
 
@@ -1400,6 +1408,163 @@ class AppTests(unittest.TestCase):
                 for thread in threads:
                     thread.join()
                 self.assertEqual(sum(app.load_plan(f"plan-{index}") is not None for index in range(12)), 12)
+
+    def test_curated_vancouver_venues_rank_by_capacity_fit(self):
+        venues_120 = app.derive_venues([], "Vancouver", 120, "community event")
+        venues_600 = app.derive_venues([], "Vancouver", 600, "community event")
+
+        self.assertEqual(
+            [venue["name"] for venue in venues_120],
+            [
+                "Vancouver Public Library, Central Branch",
+                "The Beaumont Studios",
+                "Launch Academy",
+                "SFU Harbour Centre",
+                "UBC Robson Square",
+                "BCIT Downtown Campus",
+            ],
+        )
+        self.assertEqual(
+            [venue["name"] for venue in venues_600],
+            [
+                "Science World",
+                "Vancouver Convention Centre",
+                "UBC Robson Square",
+                "Vancouver Public Library, Central Branch",
+                "SFU Harbour Centre",
+                "The Beaumont Studios",
+            ],
+        )
+
+    def test_evidence_backed_venues_rank_ahead_of_curated_venues(self):
+        events = [
+            {
+                "id": "luma-venue",
+                "name": "Local Builders Meetup",
+                "source": "city discovery",
+                "city": "Vancouver",
+                "venue": "Luma Hall",
+                "address": "10 Water St, Vancouver, BC",
+                "guest_count": 100,
+                "start_at": "2024-03-15T18:00:00Z",
+            },
+            {
+                "id": "partner-venue",
+                "name": "Cognition Vancouver Meetup",
+                "source": "partner calendar: Cognition",
+                "city": "Vancouver",
+                "venue": "Partner Hall",
+                "address": "20 Water St, Vancouver, BC",
+                "guest_count": 90,
+                "start_at": "2024-03-15T18:00:00Z",
+            },
+        ]
+
+        venues = app.derive_venues(events, "Vancouver", 120, "community event", ["Cognition"])
+        evidence_positions = [index for index, venue in enumerate(venues) if venue["source_type"] != "curated"]
+        curated_positions = [index for index, venue in enumerate(venues) if venue["source_type"] == "curated"]
+
+        self.assertTrue(evidence_positions)
+        self.assertTrue(curated_positions)
+        self.assertLess(max(evidence_positions), min(curated_positions))
+
+    def test_vancouver_curated_partners_follow_eight_evidence_slots(self):
+        events = [
+            {
+                "name": "Local Builders Night",
+                "source": "city discovery",
+                "city": "Vancouver",
+                "calendar_name": "Vancouver Builders",
+                "host_profiles": [{"name": "Local Host"}],
+            }
+        ]
+
+        partners = app.recommend_partners(events, [], ["Cognition"], "Vancouver")
+        curated = [partner for partner in partners if partner["confidence"] == "curated"]
+        requested = [f"Requested {index}" for index in range(7)]
+        limited = app.recommend_partners([], [], requested, "Vancouver")
+        with_exploratory = app.recommend_partners(
+            [],
+            [{"kind": "partner", "url": "https://research.example.org/", "title": "Research partner"}],
+            requested,
+            "Vancouver",
+        )
+        full = app.recommend_partners([], [], [f"Requested {index}" for index in range(8)], "Vancouver")
+        deduplicated = app.recommend_partners([], [], ["BC Tech Association"], "Vancouver")
+
+        self.assertEqual([partner["name"] for partner in partners[:3]], ["Cognition", "Vancouver Builders", "Local Host"])
+        self.assertEqual([partner["name"] for partner in curated], ["BC Tech Association", "Launch Academy", "SFU VentureLabs"])
+        self.assertTrue(all(partner["type"] == "Vancouver ecosystem (curated)" for partner in curated))
+        self.assertTrue(
+            all(partner["evidence"] == ["Curated local ecosystem lead — verify fit and contacts"] for partner in curated)
+        )
+        self.assertEqual(len(partners), 6)
+        self.assertEqual(len(limited), 10)
+        self.assertEqual(sum(partner["confidence"] != "curated" for partner in full), 8)
+        self.assertEqual(sum(partner["confidence"] == "curated" for partner in full), 3)
+        self.assertEqual(len(full), 11)
+        self.assertEqual([partner["confidence"] for partner in full[-3:]], ["curated"] * 3)
+        self.assertEqual(
+            [partner["name"] for partner in with_exploratory[:8]],
+            requested + ["research.example.org"],
+        )
+        self.assertEqual([partner["confidence"] for partner in with_exploratory[-3:]], ["curated"] * 3)
+        self.assertEqual(sum(partner["name"] == "BC Tech Association" for partner in deduplicated), 1)
+
+    def test_other_cities_have_no_curated_partners_or_vancouver_runbook_step(self):
+        for city in ("Toronto", "Vancouver Island"):
+            with self.subTest(city=city):
+                partners = app.recommend_partners([], [], [f"Requested {index}" for index in range(11)], city)
+                runbook = app.build_runbook("AI agents", city, 120)
+
+                self.assertFalse(any(partner["confidence"] == "curated" for partner in partners))
+                self.assertEqual(len(partners), 8)
+                self.assertFalse(any("SkyTrain" in item["action"] for item in runbook))
+                self.assertFalse(any("Luma's Vancouver city calendar" in item["action"] for item in runbook))
+
+    def test_full_canadian_vancouver_name_gets_curated_partners_and_logistics(self):
+        city = "Vancouver, BC, Canada"
+        partners = app.recommend_partners([], [], [], city)
+        runbook = app.build_runbook("AI agents", city, 120)
+
+        self.assertTrue(app.is_vancouver_city(city))
+        self.assertTrue(app.is_vancouver_city("Vancouver, B.C., Canada"))
+        self.assertTrue(any(partner["confidence"] == "curated" for partner in partners))
+        self.assertTrue(any("SkyTrain" in item["action"] for item in runbook))
+
+    def test_vancouver_wa_has_no_canadian_curated_recommendations(self):
+        city = "Vancouver, WA"
+        venues = app.derive_venues([], city, 120, "AI agents")
+        partners = app.recommend_partners([], [], [], city)
+        runbook = app.build_runbook("AI agents", city, 120)
+
+        self.assertFalse(any(venue.get("source_type") == "curated" for venue in venues))
+        self.assertFalse(any(partner["confidence"] == "curated" for partner in partners))
+        self.assertFalse(any("SkyTrain" in item["action"] for item in runbook))
+
+    def test_truncated_exploratory_partner_does_not_block_curated_domain(self):
+        resources = [
+            {
+                "kind": "partner",
+                "url": f"https://research-{index}.example.org/",
+                "title": f"Research partner {index}",
+            }
+            for index in range(8)
+        ]
+        resources.append(
+            {
+                "kind": "partner",
+                "url": "https://www.wearebctech.com/",
+                "title": "BC Tech Association",
+            }
+        )
+
+        partners = app.recommend_partners([], resources, [], "Vancouver")
+
+        self.assertEqual(len(partners), 11)
+        self.assertNotIn("wearebctech.com", [partner["name"] for partner in partners])
+        self.assertEqual(partners[8]["name"], "BC Tech Association")
+        self.assertEqual(partners[8]["confidence"], "curated")
 
 
 if __name__ == "__main__":
