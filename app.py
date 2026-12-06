@@ -393,7 +393,7 @@ def normalize_slug(text: str) -> str:
 
 
 def is_vancouver_city(city: str) -> bool:
-    slug = normalize_slug(city)
+    slug = normalize_slug(str(city).replace(".", ""))
     if slug == "vancouver":
         return True
     return slug.startswith("vancouver-") and all(

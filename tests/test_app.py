@@ -1528,6 +1528,7 @@ class AppTests(unittest.TestCase):
         runbook = app.build_runbook("AI agents", city, 120)
 
         self.assertTrue(app.is_vancouver_city(city))
+        self.assertTrue(app.is_vancouver_city("Vancouver, B.C., Canada"))
         self.assertTrue(any(partner["confidence"] == "curated" for partner in partners))
         self.assertTrue(any("SkyTrain" in item["action"] for item in runbook))
 
