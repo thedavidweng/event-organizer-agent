@@ -932,7 +932,12 @@ def derive_venues(
     result = list(venues.values())
     city_key = city.strip().lower()
     for key, rows in CURATED_VENUES.items():
-        if key in city_key or city_key in key:
+        matches_city = (
+            is_vancouver_city(city)
+            if key == "vancouver"
+            else key in city_key or city_key in key
+        )
+        if matches_city:
             for row in rows:
                 k = dedupe_key(row["address"])
                 if k not in venues:

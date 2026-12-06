@@ -1531,6 +1531,16 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any(partner["confidence"] == "curated" for partner in partners))
         self.assertTrue(any("SkyTrain" in item["action"] for item in runbook))
 
+    def test_vancouver_wa_has_no_canadian_curated_recommendations(self):
+        city = "Vancouver, WA"
+        venues = app.derive_venues([], city, 120, "AI agents")
+        partners = app.recommend_partners([], [], [], city)
+        runbook = app.build_runbook("AI agents", city, 120)
+
+        self.assertFalse(any(venue.get("source_type") == "curated" for venue in venues))
+        self.assertFalse(any(partner["confidence"] == "curated" for partner in partners))
+        self.assertFalse(any("SkyTrain" in item["action"] for item in runbook))
+
 
 if __name__ == "__main__":
     unittest.main()
