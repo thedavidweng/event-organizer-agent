@@ -135,7 +135,7 @@ function renderHealth(health = {}) {
     const state = health[key] || "failed";
     const descriptions = {
       live: "Fetched from the source during this run",
-      cache: "The source could not be reached, so a saved result from an earlier search is shown",
+      cache: "This run did not get usable results from the source, so a saved result from an earlier search is shown",
       fallback: "Lower-confidence substitute evidence; verify before acting",
       failed: "Source unavailable and not silently replaced",
       skipped: "Not checked because no partner was named",
