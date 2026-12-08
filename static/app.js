@@ -135,10 +135,10 @@ function renderHealth(health = {}) {
     const state = health[key] || "failed";
     const descriptions = {
       live: "Fetched from the source during this run",
-      cache: "Live fetch failed, so an earlier identical response was replayed",
+      cache: "The source could not be reached, so a saved result from an earlier search is shown",
       fallback: "Lower-confidence substitute evidence; verify before acting",
       failed: "Source unavailable and not silently replaced",
-      skipped: "No partner company was supplied, so this connector was not run",
+      skipped: "Not checked because no partner was named",
     };
     return `<span class="health-chip ${statusClass(state)}" title="${escapeHtml(descriptions[state] || descriptions.failed)}"><span class="chip-dot"></span>${escapeHtml(label)}<b>${escapeHtml(state)}</b></span>`;
   }).join("");
@@ -155,7 +155,7 @@ function eventCards(events) {
         <div class="event-topline"><span class="event-kind ${isPast ? "past" : "upcoming"}">${isPast ? "PAST" : "UPCOMING"}</span><span>${escapeHtml(formatDate(event.start_at))}</span></div>
         <h4>${externalLink(event.url, escapeHtml(event.name), "card-link") || escapeHtml(event.name)}</h4>
         <p class="event-location">${escapeHtml(event.venue || "Venue not public")}${event.city ? ` · ${escapeHtml(event.city)}` : ""}</p>
-        <div class="event-meta"><span>◉ ${escapeHtml(countLabel(Number(event.guest_count || 0), "guest"))}</span><span>${escapeHtml(event.calendar_name || event.source || "Luma event")}</span></div>
+        <div class="event-meta"><span>${escapeHtml(countLabel(Number(event.guest_count || 0), "guest"))}</span><span>${escapeHtml(event.calendar_name || event.source || "Luma event")}</span></div>
         ${hosts.length ? `<p class="host-line"><span>HOSTS</span>${hosts.join(", ")}</p>` : ""}
         ${cats ? `<div class="tag-row">${cats}</div>` : ""}
       </article>`;
@@ -184,7 +184,7 @@ function renderVenues(venues = []) {
         <div class="venue-heading"><span class="rank-number">0${index + 1}</span><div><h4>${externalLink(venue.url, escapeHtml(venue.name), "card-link") || escapeHtml(venue.name)}${venue.source_type === "curated" ? '<span class="source-label">CURATED</span>' : venue.source_type === "partner-calendar" ? '<span class="source-label">PARTNER HISTORY</span>' : ""}</h4><p>${escapeHtml(location)}</p></div></div>
         <div class="venue-stats"><span><small>CAPACITY</small>${escapeHtml(venue.capacity || "Unknown")}</span><span><small>COST</small>${escapeHtml(venue.cost || "Ask venue")}</span></div>
         <p class="venue-fit">${escapeHtml(venue.fit || "")}</p>
-        <div class="evidence-list"><span class="evidence-title">EVIDENCE</span>${(venue.evidence || []).map((item) => `<span class="evidence-item">↳ ${escapeHtml(item)}</span>`).join("") || '<span class="evidence-item">No event evidence yet</span>'}</div>
+        <div class="evidence-list"><span class="evidence-title">EVIDENCE</span>${(venue.evidence || []).map((item) => `<span class="evidence-item">${escapeHtml(item)}</span>`).join("") || '<span class="evidence-item">No event evidence yet</span>'}</div>
         <p class="verification-note">Verify availability, capacity, AV, insurance and total cost before booking.</p>
       </article>`;
     }).join("")
@@ -197,7 +197,7 @@ function renderPartners(partners = []) {
     ? partners.map((partner) => `<article class="partner-card">
       <div class="partner-card-top"><span class="partner-avatar">${escapeHtml((partner.name || "?").slice(0, 1).toUpperCase())}</span><span class="confidence ${statusClass(partner.confidence)}">${escapeHtml(partner.confidence || "exploratory")}</span></div>
       <h4>${escapeHtml(partner.name)}</h4><p class="partner-type">${escapeHtml(partner.type || "Potential collaborator")}</p>
-      ${(partner.evidence || []).length ? `<div class="partner-evidence">${partner.evidence.map((item) => `<span>↳ ${escapeHtml(item)}</span>`).join("")}</div>` : ""}
+      ${(partner.evidence || []).length ? `<div class="partner-evidence">${partner.evidence.map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</div>` : ""}
       <p class="partner-angle">${escapeHtml(partner.angle || "")}</p>
       ${partner.url ? externalLink(partner.url, "Website ↗", "text-link") : ""}
       ${partner.x_url ? externalLink(partner.x_url, "View on X ↗", "text-link") : ""}
@@ -234,7 +234,7 @@ function renderApprovals(approvals = [], options = {}) {
   const editToken = !options.restored && currentPlan ? getEditToken(currentPlan.id) : "";
   const accessNote = document.querySelector("#approval-access-note");
   accessNote.textContent = options.restored
-    ? "Restored copy from this device — decisions are unavailable because the server no longer has this plan."
+    ? "This plan is no longer available online. This is a copy saved on this device, so approvals are closed."
     : "View-only link — open from the organizer's device to approve.";
   accessNote.classList.toggle("hidden", Boolean(editToken));
   document.querySelector("#approval-list").innerHTML = approvals.length
@@ -271,7 +271,7 @@ function renderRunbook(items = []) {
 
 function renderFailures(items = []) {
   document.querySelector("#failure-list").innerHTML = items.length
-    ? items.map((item) => `<article class="failure-item"><span class="failure-mark">↗</span><div><h4>${escapeHtml(item.failure)}</h4><p>${escapeHtml(item.agent_response)}</p></div></article>`).join("")
+    ? items.map((item) => `<article class="failure-item"><div><h4>${escapeHtml(item.failure)}</h4><p>${escapeHtml(item.agent_response)}</p></div></article>`).join("")
     : emptyState("No failure guidance returned.");
 }
 
@@ -299,7 +299,7 @@ function renderPlan(plan, options = {}) {
   planLink.href = `/plan/${encodeURIComponent(plan.id)}`;
   const restoreNote = document.querySelector("#restore-note");
   restoreNote.textContent = options.restored
-    ? "Restored copy from this device — decisions are unavailable because the server no longer has this plan."
+    ? "This plan is no longer available online. This is a copy saved on this device, so approvals are closed."
     : "Restored from this device.";
   restoreNote.classList.toggle("hidden", !options.restored);
   document.querySelector("#sample-note").classList.toggle("hidden", !options.sample && !plan.sample_from_saved_run);
