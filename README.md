@@ -59,11 +59,11 @@ Partner and venue outreach is drafted, not sent. A person can edit, approve, or 
 
 ## iMessage integration
 
-Keiki delivers verified message turns to `POST /api/message`. For iMessage, the separate [Eve adapter](https://github.com/thedavidweng/event-organizer-eve-adapter) connects Eve to Keiki. A verified turn may receive a concise reply with its plan link; the organizer still reviews outreach and venue choices in the app.
+The [Eve adapter](https://github.com/thedavidweng/event-organizer-eve-adapter) handles iMessage through Keiki and calls this planner at `POST /api/plan`. The separate `POST /api/message` route supports direct Keiki turns and local text briefs. The organizer still reviews outreach and venue choices in the app.
 
 ## Storage
 
-With `BLOB_READ_WRITE_TOKEN` configured, plans and audit updates are written to private Vercel Blob at `plans/<id>.json`. Reads check Blob first and compare revisions with the local copy; the highest revision is returned, and a Blob result refreshes the local copy. The local file is a fallback when Blob misses or fails, and it preserves a newer revision if a Blob write did not succeed. Without a Blob token, local file storage is used. Set `EVENT_AGENT_DATA` to change the local plans and research-cache directory.
+Without `BLOB_READ_WRITE_TOKEN`, the app uses local files. Configure the token on Vercel for durable private storage. If a Blob write fails, the app keeps the newer local revision when it is available. The [offline tests](tests/test_app.py) cover revision selection and fallback.
 
 ## Run locally
 
@@ -97,19 +97,4 @@ GitHub Actions runs the same suite on pushes and pull requests.
 
 ## Deploy on Vercel
 
-Connect the repository to Vercel and configure the environment variables above for the environments you use. Blob persistence requires `BLOB_READ_WRITE_TOKEN`; messaging replies require `KEIKI_API_KEY`; live X API research requires `X_BEARER_TOKEN`. Static files in `public/` are served by Vercel, including the demo video at `/demo.mp4`. `vercel.json` routes application requests to the Starlette entry point.
-
-## Project structure
-
-```text
-app.py                    Starlette routes, connectors, planner, and storage
-api/index.py              Vercel serverless entry point
-static/                   HTML, CSS, JavaScript, and sample plan
-public/                   Vercel static assets, including demo.mp4
-seed_cache/               Seed research responses for serverless instances
-tests/                    unittest coverage
-docs/screenshot.png       Vancouver plan screenshot
-.github/workflows/tests.yml
-                          CI test workflow
-vercel.json               Vercel routing configuration
-```
+Connect the repository to Vercel and configure the environment variables above for the environments you use. Vercel serves the demo at `/demo.mp4`; see [vercel.json](vercel.json) for request routing.
