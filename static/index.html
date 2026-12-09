@@ -16,25 +16,17 @@
           <span class="brand-mark" aria-hidden="true">eo</span>
           <span>Event Organizer Agent</span>
         </a>
-        <div class="topbar-note"><span class="status-dot"></span> Event planning workspace</div>
       </header>
 
       <main>
         <section class="hero">
           <div class="hero-copy">
-            <p class="eyebrow">COMMUNITY EVENTS, WITH A CO-PILOT</p>
-            <h1>Build the room<br><span>worth showing up for.</span></h1>
+            <h1>Plan a community event</h1>
             <p class="hero-lede">Turn a city, a big idea, and a few collaborators into an evidence-backed event plan. Research is automated. Real-world commitments stay yours.</p>
-            <div class="hero-proof">
-              <span><b>01</b> Find what worked</span>
-              <span><b>02</b> Map the people</span>
-              <span><b>03</b> Approve the next move</span>
-            </div>
           </div>
           <aside class="brief-card">
             <div class="card-heading">
-              <div><p class="eyebrow">START WITH A BRIEF</p><h2>Your event, in four inputs</h2></div>
-              <span class="sparkle" aria-hidden="true">✳</span>
+              <h2>Your event, in four inputs</h2>
             </div>
             <form id="brief-form">
               <p class="brief-example-label">Choose a Vancouver example or edit anything</p>
@@ -85,7 +77,6 @@
         <section id="results" class="results hidden" aria-live="polite">
           <div class="result-heading">
             <div>
-              <p class="eyebrow">EVENT PLAN</p>
               <h2 id="result-title">Your event plan</h2>
               <p id="result-subtitle" class="muted"></p>
             </div>
@@ -114,29 +105,27 @@
           </nav>
 
           <section id="concept-section" class="panel concept-panel plan-section">
-            <div class="concept-icon" aria-hidden="true">✳</div>
-            <div><p class="eyebrow">THE EVENT CONCEPT</p><h3 id="concept-title"></h3><p id="concept-text"></p></div>
+            <div><h3 id="concept-title"></h3><p id="concept-text"></p></div>
             <div class="concept-next"><span>RECOMMENDED NEXT STEP</span><p id="next-step"></p></div>
           </section>
 
           <section id="health-section" class="health-section plan-section">
             <div class="section-heading compact-heading">
-              <div><p class="eyebrow">TRANSPARENT SOURCES</p><h3>Source health</h3></div>
-              <span class="muted small">A fallback is a signal, not a silent substitution.</span>
+              <h3>Source health</h3>
             </div>
             <div id="health-list" class="health-list"></div>
             <div class="health-legend" aria-label="Source status definitions">
               <span><b>Live</b> fetched now</span>
-              <span><b>Cache</b> replayed from an earlier identical response</span>
+              <span><b>Cache</b> saved result from an earlier search</span>
               <span><b>Fallback</b> lower-confidence substitute evidence</span>
               <span><b>Failed</b> source unavailable without a substitute</span>
-              <span><b>Skipped</b> connector was not requested</span>
+              <span><b>Skipped</b> not checked because no partner was named</span>
             </div>
           </section>
 
           <details id="trace-details" class="panel trace-panel plan-section" open>
             <summary class="section-heading trace-summary">
-              <div><p class="eyebrow">Research steps</p><h3>How the agent got here (<span id="trace-count">0 steps</span>)</h3></div>
+              <div><h3>How the agent got here (<span id="trace-count">0 steps</span>)</h3></div>
             </summary>
             <div id="trace-list" class="trace-list"></div>
           </details>
@@ -144,13 +133,13 @@
           <div class="content-grid">
             <section id="events-section" class="panel section-panel events-panel plan-section">
               <div class="section-heading">
-                <div><p class="eyebrow">PAST &amp; UPCOMING</p><h3>Comparable events</h3></div>
+                <h3>Comparable events</h3>
                 <span id="event-count" class="count-pill"></span>
               </div>
               <div id="event-list" class="stack-list"></div>
               <div id="partner-format-history" class="partner-format-history hidden">
                 <div class="section-heading compact-heading">
-                  <div><p class="eyebrow">PARTNER CALENDARS</p><h4>Partner format history (other cities)</h4></div>
+                  <h4>Partner format history (other cities)</h4>
                   <span id="partner-format-history-count" class="count-pill"></span>
                 </div>
                 <div id="partner-format-history-list" class="stack-list"></div>
@@ -159,7 +148,7 @@
 
             <section id="venues-section" class="panel section-panel venue-panel plan-section">
               <div class="section-heading">
-                <div><p class="eyebrow">SHORTLIST, NOT A BOOKING</p><h3>Venue shortlist</h3></div>
+                <div><h3>Venue shortlist</h3><span class="muted small">Shortlist only. Nothing is booked.</span></div>
                 <span id="venue-count" class="count-pill"></span>
               </div>
               <div id="venue-list" class="stack-list"></div>
@@ -168,7 +157,7 @@
 
           <section id="partners-section" class="panel section-panel plan-section">
             <div class="section-heading">
-              <div><p class="eyebrow">PEOPLE + DISTRIBUTION</p><h3>Partner graph</h3></div>
+              <h3>Partner graph</h3>
               <span id="partner-count" class="count-pill"></span>
             </div>
             <div id="partner-list" class="partner-grid"></div>
@@ -176,7 +165,7 @@
 
           <section id="resources-section" class="panel section-panel plan-section">
             <div class="section-heading">
-              <div><p class="eyebrow">WEB + X LINKS</p><h3>Research resources</h3></div>
+              <h3>Research resources</h3>
               <span id="resource-count" class="count-pill"></span>
             </div>
             <div id="resource-list" class="resource-grid"></div>
@@ -184,8 +173,8 @@
 
           <section id="approvals-section" class="panel section-panel approval-panel plan-section">
             <div class="section-heading">
-              <div><p class="eyebrow">HUMAN IN THE LOOP</p><h3>Approval queue</h3></div>
-              <span class="approval-note"><span aria-hidden="true">⌁</span> Approval never sends outreach drafts.</span>
+              <h3>Approval queue</h3>
+              <span class="approval-note">Approval never sends outreach drafts.</span>
             </div>
             <p id="approval-access-note" class="approval-access-note hidden">View-only link — open from the organizer's device to approve.</p>
             <div id="approval-list" class="approval-grid"></div>
@@ -193,18 +182,18 @@
 
           <div class="content-grid">
             <section id="runbook-section" class="panel section-panel plan-section">
-              <div class="section-heading"><div><p class="eyebrow">FROM IDEA TO DOORS OPEN</p><h3>Runbook</h3></div></div>
+              <div class="section-heading"><h3>Runbook</h3></div>
               <div id="runbook-list" class="runbook-list"></div>
             </section>
             <section id="failures-section" class="panel section-panel plan-section">
-              <div class="section-heading"><div><p class="eyebrow">BACKUP PLANS</p><h3>Failure playbook</h3></div></div>
+              <div class="section-heading"><h3>Failure playbook</h3></div>
               <div id="failure-list" class="failure-list"></div>
             </section>
           </div>
 
           <section id="audit-section" class="panel section-panel audit-panel plan-section">
             <div class="section-heading">
-              <div><p class="eyebrow">ACCOUNTABILITY</p><h3>Audit log</h3></div>
+              <h3>Audit log</h3>
               <span id="audit-count" class="count-pill"></span>
             </div>
             <div id="audit-list" class="audit-list"></div>
@@ -219,8 +208,7 @@
       </main>
 
       <footer>
-        <span>Event Organizer Agent <span class="footer-separator">·</span> Evidence first. Humans decide.</span>
-        <a href="https://app.devin.ai/sessions/e12ac4ecb77a43838aa91887d94c05e2" target="_blank" rel="noreferrer">Request changes <span aria-hidden="true">↗</span></a>
+        <span>Event Organizer Agent</span>
       </footer>
     </div>
   </body>
