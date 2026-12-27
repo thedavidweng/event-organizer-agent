@@ -163,19 +163,16 @@ function eventCards(events) {
 }
 
 function renderEvents(events = [], formatHistory = []) {
-  document.querySelector("#event-count").textContent = countLabel(events.length, "event");
   document.querySelector("#event-list").innerHTML = events.length
     ? eventCards(events)
     : emptyState("No local comparable events were found. Other-city partner formats are shown separately.");
   document.querySelector("#partner-format-history").classList.toggle("hidden", !formatHistory.length);
-  document.querySelector("#partner-format-history-count").textContent = countLabel(formatHistory.length, "event");
   document.querySelector("#partner-format-history-list").innerHTML = formatHistory.length
     ? eventCards(formatHistory)
     : emptyState("No out-of-city partner format history was found.");
 }
 
 function renderVenues(venues = []) {
-  document.querySelector("#venue-count").textContent = countLabel(venues.length, "venue");
   document.querySelector("#venue-list").innerHTML = venues.length
     ? venues.map((venue, index) => {
       const address = venue.address || "Address not listed";
@@ -185,14 +182,12 @@ function renderVenues(venues = []) {
         <div class="venue-stats"><span><small>CAPACITY</small>${escapeHtml(venue.capacity || "Unknown")}</span><span><small>COST</small>${escapeHtml(venue.cost || "Ask venue")}</span></div>
         <p class="venue-fit">${escapeHtml(venue.fit || "")}</p>
         <div class="evidence-list"><span class="evidence-title">EVIDENCE</span>${(venue.evidence || []).map((item) => `<span class="evidence-item">${escapeHtml(item)}</span>`).join("") || '<span class="evidence-item">No event evidence yet</span>'}</div>
-        <p class="verification-note">Verify availability, capacity, AV, insurance and total cost before booking.</p>
       </article>`;
     }).join("")
     : emptyState("No venue candidates yet. Add a city and try again.");
 }
 
 function renderPartners(partners = []) {
-  document.querySelector("#partner-count").textContent = countLabel(partners.length, "partner");
   document.querySelector("#partner-list").innerHTML = partners.length
     ? partners.map((partner) => `<article class="partner-card">
       <div class="partner-card-top"><span class="partner-avatar">${escapeHtml((partner.name || "?").slice(0, 1).toUpperCase())}</span><span class="confidence ${statusClass(partner.confidence)}">${escapeHtml(partner.confidence || "exploratory")}</span></div>
@@ -206,7 +201,6 @@ function renderPartners(partners = []) {
 }
 
 function renderResources(resources = []) {
-  document.querySelector("#resource-count").textContent = countLabel(resources.length, "resource");
   document.querySelector("#resource-list").innerHTML = resources.length
     ? resources.map((resource) => {
       const kind = resource.kind === "x-host" ? "X HOST" : resource.kind === "x" ? "X · EXPLORATORY" : (resource.kind || "WEB").toUpperCase();
@@ -233,10 +227,7 @@ function approvalLabel(approval) {
 function renderApprovals(approvals = [], options = {}) {
   const editToken = !options.restored && currentPlan ? getEditToken(currentPlan.id) : "";
   const accessNote = document.querySelector("#approval-access-note");
-  accessNote.textContent = options.restored
-    ? "This plan is no longer available online. This is a copy saved on this device, so approvals are closed."
-    : "View-only link — open from the organizer's device to approve.";
-  accessNote.classList.toggle("hidden", Boolean(editToken));
+  accessNote.classList.toggle("hidden", Boolean(editToken) || Boolean(options.restored));
   document.querySelector("#approval-list").innerHTML = approvals.length
     ? approvals.map((approval) => {
       const terminal = ["approved — ready to send", "approved", "rejected"].includes(approval.status);
@@ -251,7 +242,6 @@ function renderApprovals(approvals = [], options = {}) {
             <button class="button-edit" data-decision="edited" type="button">Save edit</button>
             <button class="button-reject" data-decision="rejected" type="button">Reject</button>`}
         </div>
-        ${approval.decision === "approved" ? '<p class="no-send-note">Ready for a person to send. Partner outreach is not sent by the app.</p>' : ""}
       </article>`;
     }).join("")
     : emptyState("No drafts need approval.");
@@ -276,7 +266,6 @@ function renderFailures(items = []) {
 }
 
 function renderAudit(audit = []) {
-  document.querySelector("#audit-count").textContent = countLabel(audit.length, "entry", "entries");
   document.querySelector("#audit-list").innerHTML = audit.length
     ? [...audit].reverse().map((entry) => `<article class="audit-item"><span class="audit-dot ${statusClass(entry.action)}"></span><div><strong>${escapeHtml(entry.action)} · ${escapeHtml(entry.title || entry.item_id)}</strong><p>${escapeHtml(entry.note || "Decision recorded; no outreach was sent.")}</p></div><time>${escapeHtml(formatDateTime(entry.at))}</time></article>`).join("")
     : emptyState("Human decisions will appear here. No actions have been taken.");
