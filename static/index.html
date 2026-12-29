@@ -22,14 +22,14 @@
         <section class="hero">
           <div class="hero-copy">
             <h1>Plan a community event</h1>
-            <p class="hero-lede">Turn a city, a big idea, and a few collaborators into an evidence-backed event plan. Research is automated. Real-world commitments stay yours.</p>
+            <p class="hero-lede">Get venue leads, similar events, and outreach drafts for your event. The app never sends outreach or books venues.</p>
           </div>
           <aside class="brief-card">
             <div class="card-heading">
-              <h2>Your event, in four inputs</h2>
+              <h2>Event details</h2>
             </div>
             <form id="brief-form">
-              <p class="brief-example-label">Choose a Vancouver example or edit anything</p>
+              <p class="brief-example-label">Vancouver examples</p>
               <div class="example-chips" role="group" aria-label="Vancouver event examples">
                 <button class="example-chip" type="button" data-theme="AI agents hackathon" data-companies="Cognition, Devin" data-attendees="120">
                   <strong>AI agents hackathon</strong><span>Cognition, Devin · 120</span>
@@ -41,7 +41,7 @@
                   <strong>Open-source AI developer workshop</strong><span>Hugging Face · 60</span>
                 </button>
               </div>
-              <label for="city">City <span>Where should it happen?</span></label>
+              <label for="city">City</label>
               <input id="city" name="city" value="Vancouver" autocomplete="address-level2" list="city-suggestions">
               <datalist id="city-suggestions">
                 <option value="Vancouver">
@@ -56,20 +56,19 @@
                 <option value="Boston">
               </datalist>
 
-              <label for="theme">Theme <span>What brings people together?</span></label>
+              <label for="theme">Theme</label>
               <input id="theme" name="theme" value="AI agents hackathon">
 
               <label for="companies">Partners <span>Separate names with commas</span></label>
               <input id="companies" name="companies" value="Cognition, Devin" placeholder="Cognition, Devin">
 
-              <label for="attendees">Expected attendees <span>Approximate is fine</span></label>
+              <label for="attendees">Expected attendees</label>
               <input id="attendees" name="attendees" type="number" min="20" max="1000" value="120">
 
               <button class="primary-button" id="run-button" type="submit">
                 <span>Build my event plan</span><span aria-hidden="true">↗</span>
               </button>
               <button class="sample-plan-link" id="sample-plan-button" type="button">Load sample plan</button>
-              <p class="form-footnote">Blank fields use disclosed defaults. Partner outreach is not sent automatically; approved drafts are ready for a person to send.</p>
             </form>
           </aside>
         </section>
@@ -106,7 +105,7 @@
 
           <section id="concept-section" class="panel concept-panel plan-section">
             <div><h3 id="concept-title"></h3><p id="concept-text"></p></div>
-            <div class="concept-next"><span>RECOMMENDED NEXT STEP</span><p id="next-step"></p></div>
+            <div class="concept-next"><span>NEXT STEP</span><p id="next-step"></p></div>
           </section>
 
           <section id="health-section" class="health-section plan-section">
@@ -134,13 +133,11 @@
             <section id="events-section" class="panel section-panel events-panel plan-section">
               <div class="section-heading">
                 <h3>Comparable events</h3>
-                <span id="event-count" class="count-pill"></span>
               </div>
               <div id="event-list" class="stack-list"></div>
               <div id="partner-format-history" class="partner-format-history hidden">
                 <div class="section-heading compact-heading">
                   <h4>Partner format history (other cities)</h4>
-                  <span id="partner-format-history-count" class="count-pill"></span>
                 </div>
                 <div id="partner-format-history-list" class="stack-list"></div>
               </div>
@@ -148,8 +145,7 @@
 
             <section id="venues-section" class="panel section-panel venue-panel plan-section">
               <div class="section-heading">
-                <div><h3>Venue shortlist</h3><span class="muted small">Shortlist only. Nothing is booked.</span></div>
-                <span id="venue-count" class="count-pill"></span>
+                <div><h3>Venue shortlist</h3><span class="muted small">Nothing is booked. Check availability, capacity, AV, insurance, and cost with each venue.</span></div>
               </div>
               <div id="venue-list" class="stack-list"></div>
             </section>
@@ -158,7 +154,6 @@
           <section id="partners-section" class="panel section-panel plan-section">
             <div class="section-heading">
               <h3>Partner graph</h3>
-              <span id="partner-count" class="count-pill"></span>
             </div>
             <div id="partner-list" class="partner-grid"></div>
           </section>
@@ -166,7 +161,6 @@
           <section id="resources-section" class="panel section-panel plan-section">
             <div class="section-heading">
               <h3>Research resources</h3>
-              <span id="resource-count" class="count-pill"></span>
             </div>
             <div id="resource-list" class="resource-grid"></div>
           </section>
@@ -194,7 +188,6 @@
           <section id="audit-section" class="panel section-panel audit-panel plan-section">
             <div class="section-heading">
               <h3>Audit log</h3>
-              <span id="audit-count" class="count-pill"></span>
             </div>
             <div id="audit-list" class="audit-list"></div>
           </section>
@@ -206,10 +199,6 @@
 
         <div id="notice" class="notice hidden" role="status"></div>
       </main>
-
-      <footer>
-        <span>Event Organizer Agent</span>
-      </footer>
     </div>
   </body>
 </html>

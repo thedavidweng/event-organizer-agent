@@ -43,14 +43,12 @@ a { color: inherit; }
 .example-chip strong { font-size: 11px; font-weight: 700; }
 .example-chip span { color: #748075; font: 9px "DM Mono", monospace; text-align: right; }
 .brief-card label { display: flex; justify-content: space-between; align-items: baseline; margin: 13px 0 7px; font-size: 12px; font-weight: 700; }
-.brief-card label span { color: #969c94; font-size: 10px; font-weight: 400; }
 .brief-card input { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid #dfe1d8; border-radius: 6px; outline: 0; color: var(--ink); background: #fff; font-size: 13px; transition: border .2s, box-shadow .2s; }
 .brief-card input:focus { border-color: #6d9e76; box-shadow: 0 0 0 3px #e7f0e5; }
 .primary-button { display: flex; justify-content: space-between; align-items: center; margin-top: 21px; min-height: 47px; padding: 0 15px; border: 0; border-radius: 6px; color: #fff; background: var(--green); font-weight: 700; font-size: 13px; cursor: pointer; transition: background .2s, transform .2s; }
 .primary-button:hover { background: #0d593c; transform: translateY(-1px); }
 .primary-button:disabled { opacity: .72; cursor: progress; transform: none; }
 .primary-button.is-loading span:last-child { animation: pulse 1s infinite alternate; }
-.form-footnote { margin: 12px 0 0; color: #80877f; text-align: center; font-size: 10px; }
 .sample-plan-link { justify-self: center; margin-top: 11px; padding: 4px; border: 0; color: var(--green); background: transparent; font-size: 11px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 @keyframes pulse { to { opacity: .35; } }
 
@@ -63,7 +61,7 @@ a { color: inherit; }
 .result-brief-actions, .plan-footer-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .result-brief-actions button, .plan-footer-actions button { min-height: 34px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 5px; color: #536155; background: #fff; font-size: 10px; font-weight: 700; cursor: pointer; }
 .result-brief-actions button:hover, .plan-footer-actions button:hover { border-color: #91ad8d; color: var(--green); }
-.plan-pill, .count-pill { padding: 6px 9px; border: 1px solid var(--line); border-radius: 20px; color: #617064; background: #fff; font: 9px "DM Mono", monospace; text-decoration: none; white-space: nowrap; }
+.plan-pill { padding: 6px 9px; border: 1px solid var(--line); border-radius: 20px; color: #617064; background: #fff; font: 9px "DM Mono", monospace; text-decoration: none; white-space: nowrap; }
 .restore-note, .sample-note { margin: -8px 0 14px; color: #536155; font-size: 11px; }
 .sample-note { width: fit-content; padding: 6px 9px; border: 1px solid #d8e3d1; border-radius: 20px; color: #426546; background: #edf3e9; font-weight: 700; }
 .plan-jump-nav { position: sticky; z-index: 4; top: 0; display: flex; gap: 7px; overflow-x: auto; margin: 0 0 18px; padding: 8px 1px; border-bottom: 1px solid #dedfd6; background: rgba(246,245,240,.96); scrollbar-width: thin; }
@@ -146,7 +144,6 @@ a { color: inherit; }
 .evidence-list { display: grid; gap: 4px; padding-top: 9px; border-top: 1px solid #eef0e9; }
 .evidence-title { margin-bottom: 2px; color: var(--green); font: 9px "DM Mono", monospace; letter-spacing: .07em; }
 .evidence-item { color: #68736a; font-size: 9px; }
-.verification-note { margin: 10px 0 0; color: #a0744d; font-size: 9px; line-height: 1.45; }
 
 .partner-grid, .resource-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 11px; }
 .partner-card, .resource-card { min-width: 0; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -189,7 +186,6 @@ a { color: inherit; }
 .approval-actions .button-approve:hover { color: white; background: #0d593c; }
 .approval-actions button:disabled { opacity: .55; cursor: wait; }
 .approval-closed { color: #7c857b; font-size: 10px; }
-.no-send-note { margin: 10px 0 0; color: var(--green); font-size: 9px; line-height: 1.4; }
 .runbook-list, .failure-list { display: grid; gap: 1px; }
 .runbook-item, .failure-item { display: flex; gap: 11px; padding: 12px 0; border-top: 1px solid #eeeee8; }
 .runbook-step { color: #779176; font: 10px "DM Mono", monospace; }
@@ -210,8 +206,6 @@ a { color: inherit; }
 .notice { position: fixed; z-index: 5; right: 24px; bottom: 22px; max-width: min(440px, calc(100% - 32px)); padding: 13px 16px; border-radius: 7px; color: white; background: #245f42; box-shadow: var(--shadow); font-size: 12px; }
 .notice.error { background: #a64f40; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-
-footer { display: flex; justify-content: space-between; gap: 15px; padding: 20px 0 27px; border-top: 1px solid #dedfd6; color: #7b837b; font-size: 10px; }
 
 .trace-number.skipped { color: #788078; background: #f0f1ed; }
 .trace-state.skipped { color: #788078; }
@@ -251,8 +245,6 @@ footer { display: flex; justify-content: space-between; gap: 15px; padding: 20px
   .hero h1 { max-width: 100%; font-size: clamp(34px, 9vw, 44px); }
   .hero-lede { margin: 17px 0 22px; font-size: 13px; }
   .brief-card { padding: 20px; }
-  .brief-card label { flex-wrap: wrap; gap: 3px 8px; }
-  .brief-card label span { margin-left: auto; }
   .result-heading { align-items: flex-start; }
   .result-heading-tools { justify-items: end; }
   .plan-pill { font-size: 8px; }
@@ -276,7 +268,6 @@ footer { display: flex; justify-content: space-between; gap: 15px; padding: 20px
   .approval-actions button, .result-brief-actions button, .plan-footer-actions button { min-height: 44px; }
   .section-heading h3 { font-size: 18px; }
   .audit-item time { max-width: 64px; overflow: hidden; }
-  footer { flex-direction: column; padding-bottom: 21px; }
 }
 
 @media (max-width: 380px) {
@@ -285,7 +276,6 @@ footer { display: flex; justify-content: space-between; gap: 15px; padding: 20px
   .hero h1 { font-size: clamp(34px, 9vw, 38px); }
   .brief-card { padding: 17px; }
   .section-heading { gap: 7px; }
-  .count-pill { padding: 6px 7px; font-size: 8px; }
   .partner-grid, .resource-grid { grid-template-columns: 1fr; }
   .result-heading h2 { font-size: 26px; }
 }
